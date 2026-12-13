@@ -1,0 +1,19 @@
+{
+  "name": "zestory-backend-cf",
+  "version": "1.0.0",
+  "description": "Serverless Zestory Backend on Cloudflare Workers + D1 + R2 + OpenRouter AI Gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "d1:migrate:local": "wrangler d1 migrations apply zestory-db --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply zestory-db --remote",
+    "test": "node --experimental-strip-types --test test/worker.test.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260301.0",
+    "typescript": "^5.7.2",
+    "wrangler": "^4.0.0"
+  }
+}

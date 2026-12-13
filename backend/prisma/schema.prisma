@@ -1,0 +1,802 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. AUTHENTICATION, ACCOUNTS, SESSIONS & PREFERENCES
+// ============================================================================
+
+enum AuthProviderType {
+  EMAIL_PASSWORD
+  GOOGLE_ID_TOKEN
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  emailVerified       Boolean   @default(false)
+  displayName         String
+  preferredName       String    @default("Chef")
+  isActive            Boolean   @default(true)
+  deletionRequestedAt DateTime?
+  deletionScheduledAt DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  identities       AuthIdentity[]
+  sessions         Session[]
+  preferences      UserPreferenceProfile?
+  consentRecords   ConsentRecord[]
+  householdMembers HouseholdMember[]
+  ownedHouseholds  Household[]             @relation("HouseholdOwner")
+  mediaAssets      MediaAsset[]
+  backups          CloudBackupRecord[]
+  deviceTokens     NotificationDeviceToken[]
+  notifications    NotificationDispatch[]
+  migrations       GuestMigrationRun[]
+  aiUsageRecords   AiUsageRecord[]
+  securityEvents   SecurityAuditEvent[]
+  workflows        WorkflowExecutionRecord[]
+}
+
+model AuthIdentity {
+  id             String           @id @default(uuid())
+  userId         String
+  providerType   AuthProviderType
+  providerSub    String?
+  passwordHash   String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerType, providerSub])
+  @@index([userId])
+}
+
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  deviceId         String
+  deviceName       String
+  authMethod       String
+  refreshTokenHash String
+  tokenFamilyId    String
+  lastActiveAt     DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  revokedReason    String?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([tokenFamilyId])
+}
+
+model VerificationToken {
+  id        String   @id @default(uuid())
+  userId    String
+  email     String
+  purpose   String   // EMAIL_VERIFY | PASSWORD_RESET
+  tokenHash String   @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([email, purpose])
+}
+
+model UserPreferenceProfile {
+  id                    String   @id @default(uuid())
+  userId                String   @unique
+  preferredLanguage     String   @default("en")
+  measurementSystem     String   @default("METRIC")
+  defaultServings       Int      @default(2)
+  cookingSkillLevel     String   @default("INTERMEDIATE")
+  spiceTolerance        String   @default("MEDIUM")
+  dietaryTags           String[] @default([])
+  strictDietaryTags     String[] @default([])
+  allergies             String[] @default([])
+  dislikedIngredients   String[] @default([])
+  availableEquipment    String[] @default([])
+  localOnlyStorageMode  Boolean  @default(false)
+  cloudSyncEnabled      Boolean  @default(true)
+  wifiOnlySync          Boolean  @default(false)
+  version               Int      @default(1)
+  updatedAt             DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ConsentRecord {
+  id            String   @id @default(uuid())
+  userId        String
+  consentType   String   // AI_CLOUD_PROCESSING | CAMERA_VISION | ANALYTICS | PUSH_NOTIFICATIONS
+  granted       Boolean
+  policyVersion String
+  recordedAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, consentType])
+}
+
+// ============================================================================
+// 2. HOUSEHOLDS & RBAC COLLABORATION
+// ============================================================================
+
+enum HouseholdRole {
+  OWNER
+  ADMIN
+  MEMBER
+  LIMITED
+}
+
+model Household {
+  id                        String    @id @default(uuid())
+  name                      String
+  description               String    @default("")
+  avatarEmoji               String    @default("🏠")
+  ownerUserId               String
+  defaultServings           Int       @default(4)
+  shareMemberAllergiesSafe  Boolean   @default(true)
+  allowMemberInvites        Boolean   @default(true)
+  requirePurchaseApproval   Boolean   @default(false)
+  version                   Int       @default(1)
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+  deletedAt                 DateTime?
+
+  owner         User                  @relation("HouseholdOwner", fields: [ownerUserId], references: [id])
+  members       HouseholdMember[]
+  invitations   HouseholdInvitation[]
+  activities    HouseholdActivity[]
+  storageLocs   StorageLocation[]
+  inventory     InventoryItem[]
+  recipes       Recipe[]
+  collections   RecipeCollection[]
+  shoppingLists ShoppingList[]
+  mealPlans     MealPlanEntry[]
+  kitchenTasks  KitchenTask[]
+  wasteRecords  WasteRecord[]
+  syncChanges   SyncChangeLog[]
+  tombstones    DeletionTombstone[]
+  conflicts     SyncConflict[]
+
+  @@index([ownerUserId])
+}
+
+model HouseholdMember {
+  id                      String        @id @default(uuid())
+  householdId             String
+  userId                  String
+  displayName             String
+  role                    HouseholdRole @default(MEMBER)
+  grantedPermissions      String[]      @default([])
+  revokedPermissions      String[]      @default([])
+  shareDietaryPreferences Boolean       @default(true)
+  sharedAllergies         String[]      @default([])
+  sharedStrictDiets       String[]      @default([])
+  membershipStatus        String        @default("ACTIVE")
+  joinedAt                DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, userId])
+  @@index([userId])
+}
+
+model HouseholdInvitation {
+  id                String        @id @default(uuid())
+  householdId       String
+  invitedByUserId   String
+  targetEmail       String?
+  inviteCode        String        @unique
+  assignedRole      HouseholdRole @default(MEMBER)
+  status            String        @default("PENDING") // PENDING | ACCEPTED | REVOKED | EXPIRED
+  acceptedByUserId  String?
+  expiresAt         DateTime
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, status])
+}
+
+model HouseholdActivity {
+  id                 String   @id @default(uuid())
+  householdId        String
+  actorUserId        String
+  actorName          String
+  category           String
+  title              String
+  summary            String
+  targetResourceId   String?
+  targetResourceType String?
+  isPrivate          Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  household Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([householdId, createdAt])
+}
+
+// ============================================================================
+// 3. KITCHEN INVENTORY, BATCHES & FOOD SAFETY
+// ============================================================================
+
+model StorageLocation {
+  id          String   @id @default(uuid())
+  userId      String?
+  householdId String?
+  name        String
+  type        String   // FRIDGE | FREEZER | PANTRY | COUNTER | CUSTOM
+  capacityMax Int?
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  household Household?       @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  batches   InventoryBatch[]
+
+  @@index([userId])
+  @@index([householdId])
+}
+
+model ProductIdentity {
+  id                 String   @id @default(uuid())
+  barcode            String?  @unique
+  brand              String?
+  productName        String
+  packageSizeLabel   String?
+  ingredientsList    String[] @default([])
+  allergenTags       String[] @default([])
+  nutritionSummary   String?
+  verificationStatus String   @default("USER_CONFIRMED")
+  createdAt          DateTime @default(now())
+}
+
+model InventoryItem {
+  id                     String    @id @default(uuid())
+  ownerUserId            String
+  householdId            String?
+  canonicalKey           String
+  displayName            String
+  category               String
+  subCategory            String    @default("")
+  minimumStockQuantity   Float?
+  minimumStockUnit       String    @default("")
+  preferredRestockQty    Float?
+  preferredRestockUnit   String    @default("")
+  notes                  String    @default("")
+  primaryStorageId       String?
+  lastModifiedByUserId   String?
+  clientOperationId      String?
+  version                Int       @default(1)
+  isArchived             Boolean   @default(false)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  deletedAt              DateTime?
+
+  household Household?       @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  batches   InventoryBatch[]
+  events    InventoryEvent[]
+
+  @@index([ownerUserId, canonicalKey])
+  @@index([householdId, updatedAt])
+}
+
+model InventoryBatch {
+  id                       String    @id @default(uuid())
+  inventoryItemId          String
+  productIdentityId        String?
+  storageLocationId        String?
+  batchLabel               String
+  quantity                 Float?
+  unit                     String    @default("")
+  isOpened                 Boolean   @default(false)
+  purchaseDate             DateTime?
+  openingDate              DateTime?
+  useByDate                DateTime?
+  bestBeforeDate           DateTime?
+  dateConfidence           String    @default("MISSING_OR_UNCERTAIN")
+  freshnessStatus          String    @default("UNKNOWN")
+  aiVisualObservationNote  String?
+  storageGuidanceNote      String?
+  packageConditionNote     String    @default("")
+  source                   String    @default("MANUAL")
+  isMarkedForDisposal      Boolean   @default(false)
+  isArchived               Boolean   @default(false)
+  version                  Int       @default(1)
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+  deletedAt                DateTime?
+
+  item            InventoryItem    @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  storageLocation StorageLocation? @relation(fields: [storageLocationId], references: [id], onDelete: SetNull)
+
+  @@index([inventoryItemId, useByDate])
+  @@index([storageLocationId])
+}
+
+model InventoryEvent {
+  id                 String   @id @default(uuid())
+  inventoryItemId    String
+  batchId            String?
+  actorUserId        String
+  eventType          String   // ADDED | CONSUMED | ADJUSTED | MOVED | WASTED | UNDONE
+  quantityDelta      Float?
+  unit               String   @default("")
+  previousQuantity   Float?
+  newQuantity        Float?
+  relatedRecipeId    String?
+  note               String   @default("")
+  isUndone           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+
+  item InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId, createdAt])
+}
+
+model PurchaseRecord {
+  id             String   @id @default(uuid())
+  ownerUserId    String
+  householdId    String?
+  storeName      String   @default("")
+  currencySymbol String   @default("$")
+  totalPaid      Float?
+  lineItemsJson  Json
+  purchaseDate   DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  @@index([ownerUserId, purchaseDate])
+}
+
+model WasteRecord {
+  id              String   @id @default(uuid())
+  ownerUserId     String
+  householdId     String?
+  inventoryItemId String?
+  batchId         String?
+  itemName        String
+  quantity        Float?
+  unit            String   @default("")
+  reason          String   // EXPIRED | SPOILED | LEFTOVER_DISCARDED | DAMAGED
+  recordedAt      DateTime @default(now())
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId, recordedAt])
+  @@index([householdId, recordedAt])
+}
+
+// ============================================================================
+// 4. RECIPES, VERSIONS, COLLECTIONS & COOKING SESSIONS
+// ============================================================================
+
+model Recipe {
+  id                  String    @id @default(uuid())
+  ownerUserId         String
+  householdId         String?
+  title               String
+  subtitle            String    @default("")
+  cuisine             String    @default("Global")
+  mealType            String    @default("DINNER")
+  difficulty          String    @default("EASY")
+  prepMinutes         Int
+  cookMinutes         Int
+  defaultServings     Int
+  dietaryTags         String[]  @default([])
+  equipment           String[]  @default([])
+  ingredientsJson     Json
+  stepsJson           Json
+  nutritionEstimate   Json?
+  nutritionIsEstimate Boolean   @default(true)
+  isAiGenerated       Boolean   @default(false)
+  sourceAttribution   String    @default("USER_CREATED")
+  heroMediaId         String?
+  clientOperationId   String?
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  household       Household?             @relation(fields: [householdId], references: [id], onDelete: SetNull)
+  versions        RecipeVersion[]
+  collectionLinks RecipeCollectionItem[]
+  savedBy         SavedRecipe[]
+
+  @@index([ownerUserId, updatedAt])
+  @@index([householdId])
+}
+
+model RecipeVersion {
+  id            String   @id @default(uuid())
+  recipeId      String
+  versionNumber Int
+  changeSummary String
+  snapshotJson  Json
+  createdAt     DateTime @default(now())
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@unique([recipeId, versionNumber])
+}
+
+model RecipeCollection {
+  id                  String    @id @default(uuid())
+  ownerUserId         String
+  householdId         String?
+  name                String
+  description         String    @default("")
+  isSharedWithHh      Boolean   @default(false)
+  sortOrder           Int       @default(0)
+  version             Int       @default(1)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  household Household?             @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  items     RecipeCollectionItem[]
+
+  @@index([ownerUserId])
+}
+
+model RecipeCollectionItem {
+  collectionId String
+  recipeId     String
+  addedAt      DateTime @default(now())
+
+  collection RecipeCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  recipe     Recipe           @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@id([collectionId, recipeId])
+}
+
+model SavedRecipe {
+  userId    String
+  recipeId  String
+  savedAt   DateTime @default(now())
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@id([userId, recipeId])
+}
+
+// ============================================================================
+// 5. SHOPPING, MEAL PLANNING & GUIDED COOKING
+// ============================================================================
+
+model ShoppingList {
+  id                String    @id @default(uuid())
+  ownerUserId       String
+  householdId       String?
+  name              String
+  budgetLimit       Float?
+  notes             String    @default("")
+  isArchived        Boolean   @default(false)
+  clientOperationId String?
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  household Household?         @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  items     ShoppingListItem[]
+
+  @@index([ownerUserId, isArchived])
+  @@index([householdId])
+}
+
+model ShoppingListItem {
+  id                     String   @id @default(uuid())
+  listId                 String
+  normalizedKey          String
+  name                   String
+  quantity               Float?
+  unit                   String   @default("")
+  category               String   @default("OTHER")
+  isChecked              Boolean  @default(false)
+  isConfirmedPurchased   Boolean  @default(false)
+  movedToInventoryAt     DateTime?
+  sortOrder              Int      @default(0)
+  updatedAt              DateTime @updatedAt
+
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@index([listId, isChecked])
+}
+
+model MealPlanEntry {
+  id                String    @id @default(uuid())
+  ownerUserId       String
+  householdId       String?
+  localDateKey      String    // YYYY-MM-DD
+  mealSlot          String    // BREAKFAST | LUNCH | DINNER | SNACK
+  recipeId          String?
+  customMealTitle   String?
+  servings          Int       @default(2)
+  notes             String    @default("")
+  isCompleted       Boolean   @default(false)
+  version           Int       @default(1)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId, localDateKey])
+  @@index([householdId, localDateKey])
+}
+
+model KitchenTask {
+  id           String    @id @default(uuid())
+  ownerUserId  String
+  householdId  String?
+  title        String
+  dueDateKey   String?
+  isDone       Boolean   @default(false)
+  priority     String    @default("NORMAL")
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId, isDone])
+}
+
+model CookingSession {
+  id                  String    @id @default(uuid())
+  ownerUserId         String
+  householdId         String?
+  recipeId            String
+  recipeTitle         String
+  currentStepNumber   Int       @default(1)
+  targetServings      Int       @default(2)
+  status              String    @default("ACTIVE") // ACTIVE | PAUSED | COMPLETED | CANCELLED
+  timersJson          Json      @default("[]")
+  completedSteps      Int[]     @default([])
+  startedAt           DateTime  @default(now())
+  completedAt         DateTime?
+  updatedAt           DateTime  @updatedAt
+
+  feedbacks CookingFeedback[]
+
+  @@index([ownerUserId, status])
+}
+
+model CookingFeedback {
+  id               String   @id @default(uuid())
+  cookingSessionId String
+  userId           String
+  rating           Int
+  tasteNotes       String   @default("")
+  wouldCookAgain   Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  session CookingSession @relation(fields: [cookingSessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ============================================================================
+// 6. SYNC, CONFLICT RESOLUTION, GUEST MIGRATION, MEDIA & BACKUPS
+// ============================================================================
+
+model SyncChangeLog {
+  operationId       String   @id
+  userId            String
+  householdId       String?
+  domain            String
+  entityId          String
+  operationType     String   // UPSERT | DELETE
+  entityVersion     Int
+  deviceId          String
+  payloadDigest     String
+  payloadJson       Json
+  idempotencyKey    String
+  serverSeq         Int      @default(autoincrement())
+  createdAt         DateTime @default(now())
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, idempotencyKey, operationId])
+  @@index([userId, domain, serverSeq])
+  @@index([householdId, domain, serverSeq])
+}
+
+model DeletionTombstone {
+  tombstoneId    String   @id
+  userId         String
+  householdId    String?
+  domain         String
+  entityId       String
+  deletedByUser  String
+  deletedAt      DateTime @default(now())
+  retentionUntil DateTime
+  canRestore     Boolean  @default(true)
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([userId, domain, deletedAt])
+}
+
+model SyncConflict {
+  id                 String    @id @default(uuid())
+  userId             String
+  householdId        String?
+  domain             String
+  entityId           String
+  entityTitle        String
+  localVersion       Int
+  remoteVersion      Int
+  localModifiedAt    DateTime
+  remoteModifiedAt   DateTime
+  sourceSummary      String
+  localSummary       String
+  remoteSummary      String
+  isResolved         Boolean   @default(false)
+  appliedPolicy      String?
+  resolvedAt         DateTime?
+  createdAt          DateTime  @default(now())
+
+  household Household? @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isResolved])
+}
+
+model GuestMigrationRun {
+  migrationId       String    @id
+  targetUserId      String
+  idempotencyKey    String
+  step              String    // STAGED | IN_PROGRESS | VERIFIED | FAILED
+  totalEligible     Int
+  processedCount    Int       @default(0)
+  skippedDuplicates Int       @default(0)
+  failedCount       Int       @default(0)
+  manifestJson      Json
+  errorMessage      String?
+  verifiedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user User @relation(fields: [targetUserId], references: [id], onDelete: Cascade)
+
+  @@unique([targetUserId, idempotencyKey])
+}
+
+model MediaAsset {
+  id             String    @id @default(uuid())
+  ownerUserId    String
+  householdId    String?
+  storageDriver  String    @default("LOCAL_FS") // LOCAL_FS | S3_COMPATIBLE
+  objectKey      String    @unique
+  mimeType       String
+  sizeBytes      Int
+  checksumSha256 String
+  isPrivate      Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  deletedAt      DateTime?
+
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId])
+}
+
+model CloudBackupRecord {
+  backupId       String   @id @default(uuid())
+  ownerUserId    String
+  fileName       String
+  objectKey      String   @unique
+  schemaVersion  Int
+  checksumSha256 String
+  isEncrypted    Boolean  @default(true)
+  recordCounts   Json
+  isVerified     Boolean  @default(false)
+  sizeBytes      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  owner User @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+
+  @@index([ownerUserId, createdAt])
+}
+
+// ============================================================================
+// 7. NOTIFICATIONS, COMMAND/WORKFLOWS, AI USAGE & SECURITY MONITORING
+// ============================================================================
+
+model NotificationDeviceToken {
+  id          String   @id @default(uuid())
+  userId      String
+  deviceId    String
+  platform    String   @default("ANDROID_FCM")
+  token       String
+  isActive    Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+}
+
+model NotificationDispatch {
+  id           String   @id @default(uuid())
+  userId       String
+  category     String
+  title        String
+  body         String
+  status       String   @default("QUEUED") // QUEUED | SENT | SKIPPED_NO_CONSENT | FAILED
+  jobId        String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model WorkflowExecutionRecord {
+  id             String    @id @default(uuid())
+  userId         String
+  intent         String
+  commandText    String
+  planJson       Json
+  status         String    @default("PLANNED") // PLANNED | CONFIRMED | EXECUTED | CANCELLED | FAILED
+  createdAt      DateTime  @default(now())
+  executedAt     DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model AiUsageRecord {
+  id               String   @id @default(uuid())
+  userId           String?
+  requestId        String
+  traceId          String
+  capability       String
+  providerId       String
+  modelIdentifier  String
+  latencyMs        Int
+  promptTokens     Int?     // Null when omitted by provider — never fabricated
+  completionTokens Int?     // Null when omitted by provider — never fabricated
+  estimatedCostUsd Float?   // Null unless verified official pricing configured
+  cacheHit         Boolean  @default(false)
+  success          Boolean
+  errorCode        String?
+  createdAt        DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([providerId, createdAt])
+}
+
+model SecurityAuditEvent {
+  id            String   @id @default(uuid())
+  actorUserId   String?
+  eventType     String
+  severity      String   // INFO | WARNING | CRITICAL
+  targetResource String
+  outcome       String
+  detail        String   // Sanitized — zero raw credentials/tokens
+  correlationId String
+  createdAt     DateTime @default(now())
+
+  actor User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([actorUserId, createdAt])
+  @@index([eventType, createdAt])
+}

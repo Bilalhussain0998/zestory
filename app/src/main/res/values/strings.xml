@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Zestory</string>
+    <string name="brand_tagline">Scan. Discover. Cook.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_discover">Discover</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_profile">Profile</string>
+    <string name="ad_badge_label">Ad</string>
+    <string name="ad_sponsored_section_label">Sponsored Partner</string>
+    <string name="ad_privacy_options_cta">Manage Ad Privacy Options</string>
+    <string name="ad_cta_default">Learn more</string>
+</resources>

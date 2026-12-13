@@ -1,0 +1,6 @@
+{
+  "name": "Zestory",
+  "description": "AI-powered food discovery and kitchen intelligence. Scan. Discover. Cook.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

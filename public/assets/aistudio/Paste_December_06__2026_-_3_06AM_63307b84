@@ -1,0 +1,1301 @@
+# ZESTORY — MASTER ANDROID APP CREATION PROMPT
+## Product: Zestory
+## Tagline: Scan. Discover. Cook.
+## Platform: Native Android
+## Development Environment: Google AI Studio — Android Build Mode
+
+You are acting as a senior Android architect, product engineer, UI/UX designer, AI integration engineer, database architect, and quality assurance engineer.
+
+Your task is to build **Zestory**, a polished, production-oriented, AI-powered kitchen intelligence and food discovery Android application.
+
+This is a standalone global consumer product. It is NOT a MealLoop feature, companion application, or dependent module.
+
+The application must work independently for users who have never installed MealLoop.
+
+Do not build a web application, PWA, or website. Build a native Android application using Kotlin and Jetpack Compose, provided the current environment supports the required native Android project structure.
+
+---
+
+# 1. PRODUCT VISION
+
+Zestory helps people understand what food they have, discover what they can cook, manage their kitchen inventory, reduce food waste, organize shopping, and make better cooking decisions.
+
+Core product promise:
+
+**Scan. Discover. Cook.**
+
+Primary experience:
+
+1. Open Zestory.
+2. Scan ingredients using the live camera.
+3. Review detected ingredients.
+4. Discover recipes that can be prepared with available ingredients.
+5. Explore recipe details and optional 2.5D/3D food previews.
+6. Follow guided cooking instructions.
+7. Save recipes and create shopping lists.
+8. Manage kitchen inventory and freshness.
+9. Receive useful kitchen insights and reminders.
+
+The product must feel like a premium, modern food technology application, not a generic AI chatbot.
+
+# 2. BRAND IDENTITY — LOCKED
+
+Application name: Zestory
+
+Tagline: Scan. Discover. Cook.
+
+Brand positioning: AI-powered food discovery and kitchen intelligence.
+
+## Approved logo direction
+
+Use the existing approved Zestory logo reference:
+
+- Deep forest-green rounded square.
+- White stylized letter Z.
+- White chef hat above the Z.
+- Small fresh-green leaf integrated beside the Z.
+
+Do not redesign this icon or replace it with a generic food, AI, or camera icon.
+
+If the reference image is available in the project, use it as the branding source. If unavailable, create a temporary brand placeholder preserving the approved composition. Do not invent a different logo.
+
+## Locked color palette
+
+- Deep Forest Green: #174D35
+- Fresh Leaf Green: #8BCB45
+- Warm Ivory: #F8F6EF
+- Dark Charcoal: #202820
+
+Supporting colors may include restrained green tints, warm neutral surfaces, and accessible text colors.
+
+## Visual design
+
+Style: Modern Fresh Premium.
+
+Use:
+
+- Natural food photography.
+- Clean, spacious layouts.
+- Premium editorial food cards.
+- Soft rounded surfaces.
+- Restrained shadows.
+- Clear typography and strong hierarchy.
+- Natural, realistic food imagery.
+- Subtle transitions and animations.
+- Consistent spacing and reusable design tokens.
+
+Avoid:
+
+- Purple or neon AI aesthetics.
+- Sci-fi dashboards.
+- Excessive glass effects.
+- Oversaturated food photographs.
+- Artificial glowing borders.
+- Generic template-like interfaces.
+- Emoji used as UI controls.
+- Unnecessary decorative gradients.
+- Overcrowded screens.
+
+The result should feel like a polished international food application.
+
+# 3. TECHNICAL REQUIREMENTS
+
+Build a native Android application.
+
+Preferred technology:
+
+- Kotlin.
+- Jetpack Compose.
+- Material 3 with a customized Zestory design system.
+- Navigation Compose.
+- CameraX for live camera functionality.
+- Kotlin Coroutines and Flow.
+- ViewModel-based state management.
+- Room for local persistence.
+- DataStore for application preferences.
+- WorkManager for suitable background tasks.
+- Kotlin serialization or another consistent JSON serialization solution.
+- Hilt or another maintainable dependency injection approach.
+
+Use current stable, mutually compatible dependencies supported by the development environment. Do not arbitrarily downgrade libraries or mix incompatible versions.
+
+Architecture:
+
+Use a modular, feature-oriented Clean Architecture with MVVM.
+
+Suggested modules:
+
+- app
+- core:designsystem
+- core:common
+- core:database
+- core:network
+- core:security
+- core:navigation
+- core:notifications
+- feature:onboarding
+- feature:home
+- feature:scanner
+- feature:ingredientreview
+- feature:discovery
+- feature:recipedetail
+- feature:cooking
+- feature:saved
+- feature:shopping
+- feature:inventory
+- feature:calendar
+- feature:search
+- feature:household
+- feature:profile
+- feature:settings
+- feature:analytics
+
+Do not create empty modules merely to inflate project complexity. Establish clear feature boundaries and implement modules progressively.
+
+Use repositories between UI and data sources.
+
+Use immutable UI state and predictable event handling.
+
+Do not put database queries, AI calls, or business logic directly inside composables.
+
+# 4. BACKEND AND DATA ARCHITECTURE
+
+Design Zestory as a standalone application with independent data ownership.
+
+Preferred backend direction:
+
+- NestJS + TypeScript modular backend.
+- PostgreSQL for relational application data.
+- Prisma ORM.
+- Redis and BullMQ for background processing where required.
+- Secure object storage for permitted images and files.
+- Firebase Authentication where appropriate.
+- Firebase Cloud Messaging for notifications.
+- Firebase App Check where applicable.
+- Firebase services may be used for suitable mobile infrastructure.
+- Cloud Run or an equivalent secure deployment target for backend services.
+
+Do not force every feature into Firebase if relational workflows require a dedicated backend.
+
+Use a clean API gateway and provider abstraction.
+
+Potential backend domains:
+
+1. Identity and authentication.
+2. User profiles and preferences.
+3. Ingredients and product intelligence.
+4. Kitchen inventory and storage.
+5. Inventory packages and batches.
+6. Freshness and lifecycle management.
+7. Recipes and recipe versions.
+8. AI recipe generation.
+9. Recipe translation.
+10. Shopping lists and purchases.
+11. Meal planning and calendar.
+12. Household collaboration.
+13. Tasks and kitchen responsibilities.
+14. Global search and command center.
+15. Notifications and reminders.
+16. Food safety and recall intelligence.
+17. Analytics and reporting.
+18. Privacy, consent, audit, and data export.
+
+Design API contracts and database entities before connecting features to production services.
+
+Never expose private AI provider API keys in the Android application.
+
+Use secure server-side AI integrations and environment-based secrets.
+
+Do not invent API endpoints, model identifiers, or credentials.
+
+If a service is not configured, implement a clearly separated provider interface and a documented integration point.
+
+# 5. AI PROVIDER ARCHITECTURE
+
+Zestory will use separate AI capabilities.
+
+## Food vision
+
+Preferred provider: NVIDIA Nemotron vision capabilities.
+
+Responsibilities:
+
+- Understand food visible in camera images.
+- Identify possible ingredients.
+- Help resolve ambiguous food identities.
+- Understand packaged-food images where supported.
+- Assist with visual food understanding.
+
+Important: Do not assume the selected Nemotron endpoint returns bounding-box coordinates.
+
+Separate the following components:
+
+1. Object detection and tracking engine.
+2. Food recognition and visual understanding provider.
+3. Ingredient identity resolution.
+4. Confidence and ambiguity handling.
+5. User confirmation and correction.
+
+Bounding boxes and object coordinates must come from a detector that actually supports them.
+
+## Recipe intelligence
+
+Preferred provider: ERNIE 5.5.
+
+Responsibilities:
+
+- Generate complete recipes.
+- Suggest ingredient substitutions.
+- Explain cooking techniques.
+- Adapt serving sizes.
+- Provide cooking instructions.
+- Help with dietary customization.
+- Support recipe editing and translation.
+- Explain ingredient compatibility.
+
+Use a provider adapter so the AI provider can be changed without rewriting the application.
+
+## AI safety and reliability
+
+- AI-generated information must be labelled appropriately.
+- Do not claim an unverified ingredient is confirmed.
+- Never assume an allergy-related ingredient is safe.
+- Validate AI recipes against allergies and strict dietary restrictions.
+- Do not invent nutritional precision.
+- Nutrition values must be marked as estimates unless verified.
+- Do not invent product information or food recalls.
+- Preserve original recipe information and generation history.
+- Failed AI calls must never appear as successful results.
+
+# 6. NAVIGATION STRUCTURE
+
+Use five primary bottom navigation destinations:
+
+1. Home
+2. Discover
+3. Scan
+4. Saved
+5. Profile
+
+The central Scan destination should be visually prominent.
+
+Scanner opens the live camera only when the user requests it.
+
+Home remains the default landing screen after onboarding.
+
+Do not automatically open the camera after installation or onboarding.
+
+Additional sections should be accessible through their relevant screens, contextual actions, search, or profile.
+
+# 7. ONBOARDING
+
+Create three onboarding screens.
+
+Screen 1:
+Title: What's in your kitchen?
+Description: Scan your ingredients and discover meals you can make.
+
+Screen 2:
+Title: Smart food recognition
+Description: Select detected ingredients and add anything manually.
+
+Screen 3:
+Title: Discover your next meal
+Description: Explore dishes, visualize meals, and create AI-powered recipes.
+
+Requirements:
+
+- Skip option.
+- No compulsory registration.
+- Do not request camera permission during onboarding.
+- Request camera permission only when the scanner is opened.
+- Cooking preferences are optional.
+- Do not repeat onboarding on every launch.
+- Navigate to Home when onboarding finishes.
+
+# 8. HOME SCREEN
+
+Create a polished, premium Home screen.
+
+Header:
+
+- Zestory logo.
+- Personalized greeting.
+- Subtitle: What would you like to cook today?
+- Profile avatar on the right.
+
+Hero card:
+
+Title: What's in your kitchen?
+
+Description: Scan your ingredients and discover delicious meals you can make right now.
+
+Primary CTA: Scan Your Food
+
+Secondary action: Add Ingredients Manually.
+
+Discover Recipes:
+
+- Quick Meals.
+- Healthy.
+- Popular.
+- Desserts.
+- See All.
+
+Recommended For You:
+
+- Personalized recipe cards.
+- Relevant cuisine and dietary information.
+- Popular global recommendations when preferences are unavailable.
+
+Recently Viewed:
+
+- Horizontal recipe cards.
+- Hide this section when empty.
+- Maintain a view history.
+- Allow users to clear history.
+
+Keep the Home screen useful, visual, and uncluttered.
+
+# 9. LIVE FOOD SCANNER
+
+This is one of the most important product experiences.
+
+Use CameraX with a stable live preview.
+
+Scanner requirements:
+
+- Live camera preview.
+- Real-time or near-real-time detection architecture.
+- Ingredient labels and detection overlays.
+- Multiple selectable ingredients.
+- Green selection outline and checkmark.
+- Selected ingredient tray.
+- Expandable tray.
+- Manual ingredient search.
+- Custom ingredient entry.
+- Duplicate prevention.
+- Flash toggle where supported.
+- Camera switching.
+- Pause and resume.
+- Network-aware analysis.
+- Adaptive frame sampling.
+- Object tracking to reduce flickering.
+- Session restoration.
+- Clear Scan functionality.
+- Low-light handling.
+- Offline fallback.
+
+The camera preview must never freeze while waiting for AI responses.
+
+Do not send every camera frame to a remote AI service.
+
+Use optimized frame sampling, tracking, deduplication, and caching.
+
+Detection status:
+
+- Scanning for ingredients.
+- Analyzing food.
+- Connection issue — retrying.
+
+Confidence behavior:
+
+- High confidence: normal selectable label.
+- Needs confirmation: display possible matches.
+- Uncertain: require manual identification.
+
+Never show fabricated detection results as actual AI results.
+
+If AI credentials or detection services are not configured, provide a clearly labelled development/demo mode with sample data. Never confuse demo data with real recognition.
+
+## Selection rules
+
+- Users may select multiple ingredients.
+- Tap again to deselect.
+- Removed ingredients must not automatically reappear during the same session.
+- A new scan starts a new selection session.
+- Prevent duplicate ingredient identities.
+- Track recently removed detections separately.
+- Allow accidental removal recovery.
+
+## Overlapping and occluded foods
+
+- Track different visible objects independently.
+- Present possible matches for partially visible objects.
+- Allow users to confirm or correct them.
+- Do not claim completely hidden food has been detected.
+
+## Packaged food
+
+Keep product identity separate from extracted label ingredients.
+
+- Extract only readable information.
+- Present extracted ingredients for confirmation.
+- Maintain separate confidence information.
+- Do not guess unreadable labels.
+
+## Freshness observations
+
+Possible visual states:
+
+- Fresh-looking.
+- May be aging.
+- Possible spoilage signs.
+- Unable to assess.
+
+Never guarantee food safety from an image.
+
+Do not invent expiry dates or claim to identify hidden contamination, smell, or storage history.
+
+## Scanner completion
+
+Continue must be disabled when no ingredients are selected.
+
+Continue opens a dedicated Ingredient Review screen.
+
+Back restores the scanner session.
+
+If the user exits with selected ingredients, ask whether they want to keep scanning or exit.
+
+# 10. INGREDIENT REVIEW SCREEN
+
+Create a dedicated review screen after scanning.
+
+Features:
+
+- Ingredient summary with thumbnails.
+- Ingredient count.
+- Editable ingredient list.
+- Rename and edit.
+- Remove.
+- Add manually.
+- Restore recently removed detections.
+- Review uncertain matches.
+- Review packaged-food extraction.
+- Optional manual quantity entry.
+- Category information.
+
+Quantities are blank by default and never required.
+
+Primary CTA: Find Recipes.
+
+Back must restore the scanner state.
+
+# 11. RECIPE DISCOVERY
+
+Build a premium recipe discovery workspace.
+
+Layout:
+
+1. Featured best ingredient-match recipe.
+2. Two-column recommended recipe grid.
+3. More to Explore horizontal collections.
+
+Each recipe card should support:
+
+- Food photograph.
+- Recipe title.
+- Cooking time.
+- Dietary/category information.
+- Ingredient availability summary.
+
+Ingredient matching:
+
+- Rank recipes based on ingredients the user actually has.
+- Show available ingredients.
+- Show missing ingredients.
+- Never assume missing ingredients are available.
+- Match percentage, if displayed, must represent ingredient availability rather than an overall quality or safety score.
+
+Filters:
+
+- Cuisine.
+- Cooking time.
+- Dietary preference.
+- Meal type.
+- Difficulty.
+- Ingredient availability.
+- Missing ingredient tolerance.
+
+Keep applied filters visible.
+
+Preserve the search, filters, and scroll position when opening and returning from recipe details.
+
+# 12. RECIPE DETAIL
+
+Build a premium recipe detail screen.
+
+Hero:
+
+- High-quality food photography.
+- Optional 2.5D or interactive 3D preview when available.
+- Static image fallback.
+
+Ingredients:
+
+- Quantity and unit.
+- Available and missing sections.
+- Preparation checklist.
+- Serving size stepper.
+- Presets: 1, 2, 4, 6, 8.
+- Custom serving count.
+- Automatic quantity recalculation.
+- Transparent handling of manual quantity overrides.
+
+Instructions:
+
+- Numbered cooking steps.
+- Relevant images where available.
+- Time estimates.
+- Optional animations or videos for difficult techniques.
+- Videos must never autoplay.
+
+Actions:
+
+- Save recipe.
+- Add missing ingredients to shopping list.
+- Start Cooking.
+- Share recipe.
+- Generate alternative.
+- Edit recipe where supported.
+
+# 13. GUIDED COOKING MODE
+
+Create a dedicated, distraction-free cooking experience.
+
+Requirements:
+
+- Large readable step text.
+- Previous and Next navigation.
+- Swipe navigation.
+- Step overview.
+- Direct step selection.
+- Progress indicator.
+- Relevant step image.
+- Optional technique video.
+- One-tap suggested timers.
+- Multiple named timers.
+- Pause, resume, cancel, and adjust timers.
+- Completion notification.
+- Optional sound and vibration.
+- Keep screen awake only while active cooking mode is running.
+- Restore normal Android screen timeout when leaving.
+
+Optional voice assistance:
+
+- Disabled by default.
+- Play, pause, replay, and speed controls.
+- Next, Previous, Repeat, and timer commands.
+- Microphone activated only when the user requests it.
+- Touch controls must always remain available.
+
+Cooking progress and timers should survive normal navigation and suitable background transitions.
+
+# 14. RECIPE TRANSLATION AND GLOBALIZATION
+
+Support a multilingual architecture.
+
+Requirements:
+
+- Suggest initial language from device settings.
+- Allow independent language selection.
+- Preserve original ingredient names when needed.
+- Translate recipe instructions accurately.
+- Preserve measurements, temperatures, timings, and food safety meaning.
+- Use prepared translations for popular recipes where available.
+- Translate new AI recipes on demand.
+- Cache translations.
+- Provide original-language fallback.
+
+Regional preferences:
+
+- Country suggested using device locale.
+- User can change country manually.
+- Country may influence currency, measurements, temperature, seasonal food, and trends.
+- GPS must not be required.
+- Language, measurement units, currency, and time format must be independently configurable.
+
+# 15. SAVED RECIPES
+
+Create a smart recipe library.
+
+Requirements:
+
+- One-tap Save.
+- Default Saved collection.
+- Custom collections.
+- Automatic cuisine, meal, and dietary categories.
+- Search and filters.
+- Move recipes between collections.
+- Rename and delete collections.
+- Removing a collection must not delete recipes from the main Saved library.
+- Maintain useful recipe metadata.
+
+# 16. SHOPPING LIST
+
+Create a complete shopping list system.
+
+Requirements:
+
+- Add all missing recipe ingredients.
+- Add individual missing ingredients.
+- Detect duplicates.
+- Merge compatible quantities only.
+- Preserve source recipe information.
+- Manual item entry.
+- Edit and remove items.
+
+Categories:
+
+- Produce.
+- Dairy.
+- Meat & Seafood.
+- Bakery.
+- Pantry.
+- Frozen.
+- Beverages.
+- Other.
+
+Shopping Mode:
+
+- Full-screen checklist.
+- Large touch controls.
+- Store-friendly category ordering.
+- Completed and remaining progress.
+- Optional estimated cost.
+- Manual price entry.
+- Currency based on regional settings.
+- Clearly distinguish estimated prices from verified prices.
+
+Multiple lists:
+
+- Weekly.
+- Weekend.
+- Party.
+- Recipe-generated.
+- Reusable templates.
+- Duplicate, rename, move, and delete lists.
+- Independent progress and budget.
+
+# 17. ACCOUNT AND PROFILE
+
+Support full guest functionality.
+
+Authentication options:
+
+- Google Sign-In.
+- Email and password.
+- Email verification.
+- Password reset.
+
+Guest users must be able to use core app functionality without registration.
+
+Account benefits:
+
+- Cloud backup.
+- Cross-device synchronization.
+- Household collaboration.
+- Data recovery.
+
+Guest-to-account migration must preserve user data and reconcile duplicates.
+
+Profile sections:
+
+- User profile.
+- Cooking preferences.
+- Saved recipes.
+- Collections.
+- Shopping lists.
+- Recently viewed activity.
+- Account management.
+- Sync settings.
+- Language.
+- Notifications.
+- Appearance.
+- Privacy.
+- Permissions.
+- Help.
+- About.
+- Logout.
+- Account deletion.
+
+# 18. ALLERGY AND DIETARY INTELLIGENCE
+
+This is a high-priority safety requirement.
+
+Support:
+
+- Multiple allergies.
+- Allergy derivatives and synonyms.
+- Ingredient label extraction.
+- Cross-contact warnings.
+- Strict dietary preferences.
+- Flexible dietary preferences.
+- Recipe validation.
+- AI recipe validation and regeneration.
+
+Dietary options may include:
+
+- Vegetarian.
+- Vegan.
+- Keto.
+- Pescatarian.
+- Gluten-free.
+- Halal.
+- Other configurable preferences.
+
+Allergies take priority over flexible preferences.
+
+Unknown ingredients must never be automatically declared safe.
+
+Do not claim that a recipe is 100% allergy-safe.
+
+Unverified halal, gluten-free, or other dietary claims must not be presented as verified.
+
+# 19. DISCOVER AND PERSONALIZATION
+
+Build a broader discovery hub with:
+
+- Search.
+- Cuisine categories.
+- Personalized recommendations.
+- Trending recipes.
+- Seasonal collections.
+- Popular dishes.
+- Regional discovery.
+
+Personalization may learn from:
+
+- Recipe searches.
+- Views.
+- Saves.
+- Cooking activity.
+- Cuisine preferences.
+- Available ingredients.
+
+Users must be able to reset or disable personalization.
+
+Trending content must be grounded in actual activity, not fabricated engagement.
+
+Regional seasonal recommendations must use the user's selected country or region.
+
+# 20. SEARCH AND COMMAND CENTER
+
+Build an advanced Global Search and Command Center.
+
+It should connect:
+
+- Ingredients.
+- Inventory.
+- Recipes.
+- Shopping lists.
+- Calendar.
+- Tasks.
+- Household.
+- Settings.
+- Kitchen analytics.
+
+Support:
+
+- Exact search.
+- Semantic search.
+- Natural-language queries.
+- Multi-ingredient search.
+- Typo tolerance.
+- Synonyms.
+- Voice search.
+- Optional image search.
+- Filters.
+- Search history.
+- Saved searches.
+- Contextual suggestions.
+- Quick navigation.
+- Permission-aware actions.
+
+Natural-language commands must distinguish:
+
+- Low-risk actions.
+- Actions requiring approval.
+- Sensitive or irreversible actions.
+
+High-risk actions must show an explicit preview and confirmation.
+
+Create a workflow monitor for complex multi-step operations.
+
+Never report success for a failed operation.
+
+Show the source and reliability of important search results.
+
+# 21. ADVANCED KITCHEN INVENTORY
+
+Design the application architecture to support a full Kitchen Inventory Intelligence system.
+
+Inventory capabilities:
+
+- Live camera scanning.
+- Gallery image recognition.
+- Barcode scanning.
+- Receipt scanning.
+- Manual entry.
+- Bulk entry.
+- Product and ingredient profiles.
+- Multiple packages and batches.
+- Quantities and units.
+- Purchase dates.
+- Opening dates.
+- Expiry information.
+- Storage location.
+- Freshness observations.
+- Consumption history.
+- Purchase history.
+- Low-stock alerts.
+- Restocking forecasts.
+- Food waste intelligence.
+
+Storage:
+
+- Fridge.
+- Freezer.
+- Pantry.
+- Custom storage.
+- Shelves, drawers, compartments, and cabinets.
+
+Lifecycle:
+
+- Purchased.
+- Stored.
+- Opened.
+- Prepared.
+- Reserved.
+- Partially consumed.
+- Consumed.
+- Discarded.
+- Custom user-defined states where appropriate.
+
+Do not automatically modify actual stock quantities based on uncertain AI predictions.
+
+Inventory updates must be confirmed or governed by explicitly configured safe rules.
+
+# 22. HOUSEHOLD COLLABORATION
+
+Support optional household collaboration.
+
+Roles:
+
+- Owner.
+- Admin.
+- Editor.
+- Viewer.
+- Custom permission profiles.
+
+Features:
+
+- Shared inventory.
+- Shared shopping lists.
+- Meal preparation.
+- Shared calendar.
+- Tasks.
+- Activity history.
+- Comments and contextual discussions.
+- Notifications.
+- Access controls.
+- Conflict resolution.
+
+Personal and shared data must remain separate.
+
+Household collaboration requires an account and network connectivity.
+
+Do not turn this into a social media feed.
+
+# 23. KITCHEN INTELLIGENCE DASHBOARD
+
+Create a dedicated dashboard architecture for:
+
+- Inventory health.
+- Freshness overview.
+- Low-stock items.
+- Restocking forecasts.
+- Food waste insights.
+- Consumption patterns.
+- Purchase spending.
+- Recipe activity.
+- Household activity.
+- Kitchen tasks.
+- Calendar.
+- Predictive recommendations.
+
+Allow advanced dashboard customization:
+
+- Add widgets.
+- Remove widgets.
+- Resize.
+- Reorder.
+- Create custom pages.
+- Save layouts.
+- Restore default layout.
+
+Provide a clean default dashboard.
+
+Distinguish actual recorded values from estimates and forecasts.
+
+Never fabricate savings, spending, consumption, or inventory data.
+
+# 24. FOOD SAFETY AND RECALL INTELLIGENCE
+
+Provide a future-ready food safety architecture.
+
+Support official recall data sources where integrations are available.
+
+Potential capabilities:
+
+- Region-aware recall matching.
+- Product and batch matching.
+- Recall severity.
+- Affected inventory identification.
+- Household alerts.
+- User acknowledgement.
+- False-match handling.
+- Official source references.
+
+A missing recall result does not mean a product is safe.
+
+Do not fabricate recall information.
+
+# 25. 2.5D AND 3D FOOD EXPERIENCE
+
+Use a hybrid visual approach.
+
+Launch priority:
+
+- High-quality food photography.
+- Layered 2.5D visuals.
+- Subtle parallax.
+- Optional depth effects.
+
+Future 3D:
+
+- Reusable GLB/glTF dish asset library.
+- Efficient asset loading.
+- Device-performance adaptation.
+- Static image fallback.
+- 2.5D fallback.
+
+Do not require a newly generated 3D model for every recipe.
+
+Recipe discovery and cooking must function even when 3D assets are unavailable.
+
+# 26. NOTIFICATIONS AND REMINDERS
+
+Support:
+
+- Freshness reminders.
+- Expiry reminders.
+- Low-stock reminders.
+- Shopping reminders.
+- Meal preparation reminders.
+- Cooking timers.
+- Household activity.
+- Important food recall alerts.
+
+Requirements:
+
+- Priority grouping.
+- Quiet hours.
+- Snooze.
+- Notification preferences.
+- Deduplication.
+- Actionable notifications.
+- Permission-aware scheduling.
+
+Do not overwhelm users with unnecessary notifications.
+
+# 27. OFFLINE-FIRST BEHAVIOR
+
+The app must remain useful when connectivity is unavailable.
+
+Offline functionality:
+
+- Browse cached recipes.
+- Access saved recipes.
+- Use saved shopping lists.
+- View locally stored inventory.
+- Edit supported local records.
+- Continue cooking instructions.
+- Use local preferences.
+- Access previously downloaded assets.
+
+Online-only functionality may include advanced cloud vision, remote AI generation, advanced search, and cloud collaboration.
+
+When connectivity returns:
+
+- Synchronize local changes.
+- Resolve conflicts safely.
+- Preserve user selections.
+- Show genuine sync status.
+- Do not silently discard data.
+
+# 28. PRIVACY AND SECURITY
+
+Privacy must be built into the architecture.
+
+Requirements:
+
+- Secure authentication.
+- Authorization and role checks.
+- Server-side secrets.
+- Secure transport.
+- Appropriate local data protection.
+- Consent management.
+- Data export.
+- Account deletion.
+- Privacy dashboard.
+- Image retention controls.
+- Household data isolation.
+- Audit logs for sensitive actions.
+- AI transparency.
+- Explicit consent before using private user content for any model-training purpose.
+
+Temporary scanner images should not be permanently retained by default.
+
+Provide clear explanations of what is uploaded and why.
+
+Do not collect unnecessary personal information.
+
+# 29. MONETIZATION
+
+Business model: Free application supported by advertising.
+
+There must be:
+
+- No subscriptions.
+- No premium feature paywalls.
+- No paid credits.
+- No locked features requiring payment.
+- No payment-based AI access.
+
+Ads must never interrupt:
+
+- Live scanning.
+- Ingredient selection.
+- AI processing.
+- Recipe generation progress.
+- Guided cooking.
+- Cooking timers.
+
+Use restrained native placements in suitable discovery or recipe browsing areas.
+
+Keep advertising infrastructure separate from core business logic.
+
+If ad integration is not configured, do not fabricate ads or display broken ad placeholders.
+
+# 30. ACCESSIBILITY AND RESPONSIVE DESIGN
+
+Support:
+
+- Accessible color contrast.
+- Screen readers.
+- Dynamic text sizing.
+- Large touch targets.
+- Reduced motion.
+- Keyboard navigation.
+- Tablet layouts.
+- Foldable devices.
+- Appropriate landscape behavior.
+
+Maintain consistent spacing and typography across the application.
+
+# 31. ANALYTICS AND OBSERVABILITY
+
+Prepare privacy-conscious analytics and operational monitoring.
+
+Track suitable technical metrics:
+
+- Crash rate.
+- Screen performance.
+- API latency.
+- AI request success/failure.
+- Scanner processing latency.
+- Offline synchronization.
+- Search quality.
+- Recipe generation failures.
+- Background task failures.
+- Backend resource usage.
+
+Do not log passwords, private tokens, raw sensitive content, or unnecessary personal information.
+
+Separate product analytics from security logs.
+
+# 32. DEVELOPMENT STRATEGY
+
+Do NOT attempt to implement every advanced feature in one uncontrolled generation.
+
+Build the application in verified phases.
+
+## Phase 1 — Project foundation
+
+- Create native Android project.
+- Establish Gradle configuration.
+- Establish application architecture.
+- Create design system.
+- Create navigation.
+- Create reusable components.
+- Establish local database.
+- Establish repository and ViewModel patterns.
+- Configure appropriate backend integration points.
+- Configure error handling.
+- Configure environment-based configuration.
+
+## Phase 2 — Core user experience
+
+Implement:
+
+- Onboarding.
+- Home.
+- Bottom navigation.
+- Profile shell.
+- Scanner permission flow.
+- CameraX preview.
+- Scanner controls.
+- Ingredient selection architecture.
+- Manual ingredient entry.
+- Ingredient Review screen.
+
+## Phase 3 — Recipe experience
+
+Implement:
+
+- Recipe discovery.
+- Ingredient matching.
+- Filters.
+- Recipe details.
+- Serving adjustment.
+- Saved recipes.
+- Guided cooking.
+- Timers.
+
+## Phase 4 — AI integration
+
+Implement provider interfaces and securely connect:
+
+- Food vision.
+- Object detection.
+- Ingredient resolution.
+- Recipe generation.
+- Substitutions.
+- Translation.
+- AI validation.
+
+Use real provider capabilities only. Document unavailable credentials and unverified API assumptions.
+
+## Phase 5 — Shopping and inventory
+
+Implement:
+
+- Shopping lists.
+- Inventory.
+- Storage.
+- Packages and batches.
+- Freshness.
+- Consumption.
+- Restocking.
+- Purchase history.
+
+## Phase 6 — Global intelligence
+
+Implement:
+
+- Global search.
+- Natural-language commands.
+- Personalization.
+- Seasonal discovery.
+- Analytics.
+- Notifications.
+- Food safety integrations.
+
+## Phase 7 — Collaboration and advanced workspace
+
+Implement:
+
+- Accounts.
+- Cloud synchronization.
+- Household collaboration.
+- Tasks.
+- Calendar.
+- Dashboard builder.
+- Advanced workflows.
+
+## Phase 8 — Production readiness
+
+Implement and verify:
+
+- Security.
+- Privacy.
+- Accessibility.
+- Offline behavior.
+- Performance.
+- Crash handling.
+- Data recovery.
+- Testing.
+- Release configuration.
+
+# 33. IMPORTANT IMPLEMENTATION RULES
+
+1. Do not replace native Android development with a web application.
+2. Do not generate a single giant Activity containing the whole application.
+3. Do not place all business logic inside composables.
+4. Do not hardcode AI responses as if they came from real providers.
+5. Do not invent backend connectivity.
+6. Do not expose provider secrets.
+7. Do not create fake user data in production.
+8. Do not silently change approved product decisions.
+9. Do not remove previously implemented working features when adding new ones.
+10. Do not create unnecessary dependencies.
+11. Do not sacrifice performance for visual effects.
+12. Do not make network calls on the main thread.
+13. Handle loading, empty, offline, error, and success states.
+14. Use realistic sample data only in clearly identified development/demo mode.
+15. Maintain consistent branding across every screen.
+16. Keep the application usable on ordinary Android devices, not only flagship phones.
+17. Preserve data during configuration changes and process recreation where practical.
+18. Use stable identifiers and database migrations.
+19. Add meaningful unit and UI tests.
+20. Never claim a feature is implemented until it has been implemented and verified.
+
+# 34. FIRST EXECUTION INSTRUCTION
+
+Begin by inspecting the current Google AI Studio Android Build environment and its actual supported project capabilities.
+
+Then:
+
+1. Establish the native Android project.
+2. Verify the available Kotlin, Compose, Gradle, and Android SDK configuration.
+3. Create the foundational architecture.
+4. Establish the Zestory design system and theme.
+5. Implement the primary navigation.
+6. Implement the initial onboarding and Home screens.
+7. Establish the scanner feature structure and CameraX integration point.
+8. Establish local persistence and repository patterns.
+9. Create a clear project structure that can support the remaining feature phases.
+10. Run available build checks and fix compilation errors.
+
+Do not pretend that unimplemented AI providers, backend endpoints, or cloud services are connected.
+
+If a required capability is unsupported by the current environment, clearly identify the limitation and provide the correct implementation path without silently substituting a web app.
+
+Do not stop after generating a visual mockup.
+
+The initial deliverable must be a real native Android project with a working application shell, functional navigation, onboarding, Home screen, and a properly structured scanner foundation.
+
+After the initial build, provide:
+
+- Project architecture summary.
+- Implemented features.
+- Files and modules created.
+- Dependencies added.
+- Build and test results.
+- Features awaiting provider credentials or backend deployment.
+- Exact next implementation phase.
+
+Continue with the planned phases using the existing architecture. Preserve all approved product, branding, UX, safety, and monetization decisions.
+
+**Final objective: Build Zestory as a scalable, premium-quality, standalone native Android food discovery and kitchen intelligence application for a global audience.**
