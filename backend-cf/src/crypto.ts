@@ -3,9 +3,9 @@ import type { WorkerEnv } from './types.ts';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const DEV_EPHEMERAL_ACCESS = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-const DEV_EPHEMERAL_REFRESH = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-const DEV_EPHEMERAL_STORAGE = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
+let devEphemeralAccess: string | null = null;
+let devEphemeralRefresh: string | null = null;
+let devEphemeralStorage: string | null = null;
 
 export function resolveSecrets(env: WorkerEnv) {
   const isProd = (env.NODE_ENV ?? 'production').toLowerCase() === 'production';
@@ -19,9 +19,9 @@ export function resolveSecrets(env: WorkerEnv) {
     );
   }
   return {
-    jwtAccessSecret: access || DEV_EPHEMERAL_ACCESS,
-    jwtRefreshSecret: refresh || DEV_EPHEMERAL_REFRESH,
-    storageSigningSecret: storage || DEV_EPHEMERAL_STORAGE,
+    jwtAccessSecret: access || (devEphemeralAccess ??= crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '')),
+    jwtRefreshSecret: refresh || (devEphemeralRefresh ??= crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '')),
+    storageSigningSecret: storage || (devEphemeralStorage ??= crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '')),
   };
 }
 
