@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Lock
@@ -31,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,7 @@ fun AccountManagementScreen(
   onOpenHouseholdHub: () -> Unit,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
   var nameInput by remember(state.preferences.preferredName) { mutableStateOf(state.preferences.preferredName) }
   var emailInput by remember(state.preferences.accountEmail) { mutableStateOf(state.preferences.accountEmail.orEmpty()) }
   var passwordInput by remember { mutableStateOf("") }
@@ -148,6 +152,81 @@ fun AccountManagementScreen(
                 }
               }
 
+              if (state.isGoogleSignedIn) {
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = ZestoryLeafGreenContainer,
+                ) {
+                  Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      Icon(Icons.Outlined.CloudSync, contentDescription = null, tint = ZestoryForestGreen, modifier = Modifier.size(18.dp))
+                      Spacer(Modifier.width(8.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = "Google & Cloud Firestore Connected",
+                          style = MaterialTheme.typography.labelLarge,
+                          color = ZestoryForestGreen,
+                        )
+                        Text(
+                          text = "${state.googleEmail ?: state.googleDisplayName ?: "Google Account"} • Synced: ${state.firestoreRecipesCount} recipe(s), ${state.firestorePantryCount} pantry item(s)",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = ZestoryForestGreen,
+                        )
+                      }
+                    }
+                    if (state.firestoreErrorMessage != null) {
+                      Text(
+                        text = state.firestoreErrorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZestoryWarning,
+                      )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      Button(
+                        onClick = { viewModel.syncKitchenToFirestore() },
+                        enabled = !state.isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("account_sync_firestore_button"),
+                      ) {
+                        Text(if (state.isBusy) "Syncing..." else "Sync Kitchen to Cloud")
+                      }
+                      OutlinedButton(
+                        onClick = { viewModel.signOutToGuest() },
+                        enabled = !state.isBusy,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("account_google_signout_button"),
+                      ) {
+                        Text("Sign Out")
+                      }
+                    }
+                  }
+                }
+              } else {
+                Button(
+                  onClick = { viewModel.continueWithGoogle(context) },
+                  enabled = !state.isBusy,
+                  colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("account_google_signin_button"),
+                ) {
+                  Text(if (state.isBusy) "Connecting Google..." else "Continue with Google")
+                }
+              }
+
+              Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                HorizontalDivider(modifier = Modifier.weight(1f))
+                Text(
+                  text = "  or Email & Password  ",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f))
+              }
+
               Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = if (state.isAuthBackendConfigured) ZestoryForestGreenSoft else ZestoryWarningContainer,
@@ -162,9 +241,9 @@ fun AccountManagementScreen(
                   Spacer(Modifier.width(8.dp))
                   Text(
                     text = if (state.isAuthBackendConfigured) {
-                      "Cloud authentication active; tokens encrypted in Android Keystore."
+                      "Cloud authentication connected; session tokens encrypted in Android Keystore."
                     } else {
-                      "Auth backend awaiting configuration. You can save an optional local member profile now, or connect a production NestJS auth server later."
+                      "Auth backend awaiting configuration. You can save an optional local member profile now, or connect a Zestory cloud auth server later."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.isAuthBackendConfigured) ZestoryForestGreen else ZestoryWarning,
@@ -182,14 +261,14 @@ fun AccountManagementScreen(
               OutlinedTextField(
                 value = emailInput,
                 onValueChange = { emailInput = it },
-                label = { Text("Email Address (Optional)") },
+                label = { Text("Email Address") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("account_email_input"),
               )
               OutlinedTextField(
                 value = passwordInput,
                 onValueChange = { passwordInput = it },
-                label = { Text("Password (min 8 chars for cloud auth)") },
+                label = { Text("Password (min 8 chars for cloud sign up)") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth().testTag("account_password_input"),
@@ -197,26 +276,28 @@ fun AccountManagementScreen(
 
               FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                  onClick = { viewModel.saveLocalIdentity(nameInput, emailInput) },
-                  colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.testTag("account_save_local_button"),
-                ) {
-                  Text("Save Local Profile")
-                }
-                OutlinedButton(
                   onClick = { viewModel.signUpWithEmail(emailInput, passwordInput, nameInput) },
                   enabled = !state.isBusy,
+                  colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                  shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.testTag("account_cloud_signup_button"),
                 ) {
-                  Text("Cloud Sign Up")
+                  Text(if (state.isBusy) "Working..." else "Cloud Sign Up")
                 }
                 OutlinedButton(
                   onClick = { viewModel.signInWithEmail(emailInput, passwordInput) },
                   enabled = !state.isBusy,
+                  shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.testTag("account_cloud_signin_button"),
                 ) {
                   Text("Cloud Sign In")
+                }
+                OutlinedButton(
+                  onClick = { viewModel.saveLocalIdentity(nameInput, emailInput) },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.testTag("account_save_local_button"),
+                ) {
+                  Text("Save Local Profile")
                 }
                 if (emailInput.contains("@")) {
                   TextButton(onClick = { viewModel.requestEmailVerification(emailInput) }) {

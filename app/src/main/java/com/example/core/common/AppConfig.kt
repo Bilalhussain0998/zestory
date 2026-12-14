@@ -17,8 +17,9 @@ enum class BackendEnvironment(val label: String) {
 }
 
 object AppConfig {
-  // Backend API gateway URL (NestJS + PostgreSQL + Prisma + Redis/BullMQ + Nemotron / ERNIE 5.5).
-  // Remains empty in unconfigured local-first/offline builds unless configured via environment/build setup.
+  const val PRODUCTION_BACKEND_URL: String = "https://zestory.graphicgrove123659.workers.dev/api/"
+
+  // Remains empty as fallback baseline unless configured at app startup or runtime.
   const val API_BASE_URL: String = ""
 
   @Volatile

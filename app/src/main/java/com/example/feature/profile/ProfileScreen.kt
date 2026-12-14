@@ -21,11 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.Kitchen
+import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Tune
@@ -93,6 +95,9 @@ fun ProfileScreen(
   onOpenPrivacyDashboard: () -> Unit = {},
   onOpenConsentManagement: () -> Unit = {},
   onOpenSecurityCenter: () -> Unit = {},
+  isGoogleSignedIn: Boolean = false,
+  googleEmail: String? = null,
+  onContinueWithGoogle: (() -> Unit)? = null,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
   var showNameDialog by remember { mutableStateOf(false) }
@@ -141,6 +146,37 @@ fun ProfileScreen(
                 }
               }
               Spacer(Modifier.height(10.dp))
+              if (onContinueWithGoogle != null && !isGoogleSignedIn) {
+                Button(
+                  onClick = onContinueWithGoogle,
+                  colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("profile_google_signin_button"),
+                ) {
+                  Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text("Continue with Google")
+                }
+                Spacer(Modifier.height(8.dp))
+              }
+              if (AppConfig.isBackendConfigured) {
+                OutlinedButton(
+                  onClick = onOpenAccountManagement,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier.fillMaxWidth().testTag("profile_cloud_auth_button"),
+                ) {
+                  Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(8.dp))
+                  Text(
+                    when {
+                      isGoogleSignedIn -> "Google Connected (${googleEmail ?: "Synced"}) • Manage"
+                      state.preferences.isRegisteredAccount -> "Manage Cloud Account & Sessions"
+                      else -> "Email Sign Up / Sign In (Cloud AI)"
+                    },
+                  )
+                }
+                Spacer(Modifier.height(8.dp))
+              }
               if (!state.preferences.isRegisteredAccount) {
                 OutlinedButton(
                   onClick = { showRegisterDialog = true },
@@ -155,10 +191,19 @@ fun ProfileScreen(
               }
               Surface(shape = RoundedCornerShape(12.dp), color = ZestoryForestGreenSoft) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                  Icon(Icons.Outlined.CloudOff, contentDescription = null, tint = ZestoryForestGreen, modifier = Modifier.size(18.dp))
+                  Icon(
+                    if (AppConfig.isBackendConfigured) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                    contentDescription = null,
+                    tint = ZestoryForestGreen,
+                    modifier = Modifier.size(18.dp),
+                  )
                   Spacer(Modifier.width(10.dp))
                   Text(
-                    text = "Offline-first local storage is active. Personalization, dietary safety, households, and queues run locally without requiring an account.",
+                    text = if (AppConfig.isBackendConfigured) {
+                      "Cloud server connected (${AppConfig.environment.label}). Sign up or sign in to sync across devices, create backups, and use Live Cloud AI."
+                    } else {
+                      "Offline-first local storage is active. Personalization, dietary safety, households, and queues run locally without requiring an account."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = ZestoryForestGreen,
                   )
@@ -526,7 +571,7 @@ fun ProfileScreen(
               OutlinedButton(
                 onClick = onOpenAccountManagement,
                 modifier = Modifier.testTag("profile_open_account_mgmt_button"),
-              ) { Text("Account & Sessions") }
+              ) { Text("Sign In / Account") }
               OutlinedButton(
                 onClick = onOpenBackupAndRestore,
                 modifier = Modifier.testTag("profile_open_backup_restore_button"),

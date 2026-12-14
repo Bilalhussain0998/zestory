@@ -17,7 +17,7 @@ enum class AiOperatingMode(val label: String, val description: String) {
   ),
   CONNECTED(
     label = "Backend Gateway Connected",
-    description = "Connected to Zestory server-side NestJS AI Gateway.",
+    description = "Connected to Zestory cloud AI Gateway (Cloudflare Workers + OpenRouter).",
   ),
 }
 

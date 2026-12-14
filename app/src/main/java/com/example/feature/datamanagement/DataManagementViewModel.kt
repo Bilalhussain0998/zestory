@@ -1,5 +1,6 @@
 package com.example.feature.datamanagement
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,12 @@ import com.example.core.backend.BackendCallResult
 import com.example.core.backup.GeneratedExportPackage
 import com.example.core.data.DataManagementRepository
 import com.example.core.data.HouseholdRepository
+import com.example.core.data.InventoryRepository
+import com.example.core.data.RecipeRepository
+import com.example.core.firebase.FirestoreKitchenRepository
+import com.example.core.firebase.FirestoreStreamState
+import com.example.core.firebase.GoogleAuthController
+import com.example.core.firebase.GoogleSignInOutcome
 import com.example.core.model.AccountDeletionOutcome
 import com.example.core.model.AccountDeletionPlan
 import com.example.core.model.AccountSessionInfo
@@ -36,6 +43,8 @@ import com.example.core.model.UserPreferences
 import com.example.core.security.SensitiveLogSanitizer
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +52,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -86,6 +97,15 @@ private data class OperationUiStreams(
   val statusBannerMessage: String?,
 )
 
+private data class FirebaseCloudUiSnapshot(
+  val isGoogleSignedIn: Boolean = false,
+  val googleDisplayName: String? = null,
+  val googleEmail: String? = null,
+  val firestoreRecipesCount: Int = 0,
+  val firestorePantryCount: Int = 0,
+  val firestoreErrorMessage: String? = null,
+)
+
 data class DataManagementUiState(
   val preferences: UserPreferences = UserPreferences(),
   val dataMode: DataMode = DataMode.LOCAL_ONLY,
@@ -94,6 +114,12 @@ data class DataManagementUiState(
   val isCloudSyncConfigured: Boolean = false,
   val isCloudBackupConfigured: Boolean = false,
   val isKeystoreVaultActive: Boolean = true,
+  val isGoogleSignedIn: Boolean = false,
+  val googleDisplayName: String? = null,
+  val googleEmail: String? = null,
+  val firestoreRecipesCount: Int = 0,
+  val firestorePantryCount: Int = 0,
+  val firestoreErrorMessage: String? = null,
   val syncChanges: List<SyncChangeEntry> = emptyList(),
   val syncCheckpoints: List<SyncCheckpoint> = emptyList(),
   val tombstones: List<DeletionTombstone> = emptyList(),
@@ -119,9 +145,14 @@ data class DataManagementUiState(
   val statusBannerMessage: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DataManagementViewModel(
   private val repository: DataManagementRepository,
   private val householdRepository: HouseholdRepository,
+  private val googleAuthController: GoogleAuthController? = null,
+  private val firestoreKitchenRepository: FirestoreKitchenRepository? = null,
+  private val recipeRepository: RecipeRepository? = null,
+  private val inventoryRepository: InventoryRepository? = null,
 ) : ViewModel() {
 
   private val _integrityReport = MutableStateFlow<DatabaseIntegrityReport?>(null)
@@ -139,6 +170,35 @@ class DataManagementViewModel(
   private val _isBusy = MutableStateFlow(false)
   private val _statusBanner = MutableStateFlow<String?>(null)
   private val _syncStatus = MutableStateFlow(CloudSyncStatus.CLOUD_SYNC_UNAVAILABLE)
+
+  private val firebaseCloudFlow: Flow<FirebaseCloudUiSnapshot> =
+    if (googleAuthController == null || firestoreKitchenRepository == null) {
+      flowOf(FirebaseCloudUiSnapshot())
+    } else {
+      googleAuthController.observeAuthUser().flatMapLatest { user ->
+        if (user == null) {
+          flowOf(FirebaseCloudUiSnapshot())
+        } else {
+          combine(
+            firestoreKitchenRepository.observeRecipes(user.uid),
+            firestoreKitchenRepository.observePantry(user.uid),
+          ) { recipesState, pantryState ->
+            val recipesCount = (recipesState as? FirestoreStreamState.Success)?.data?.size ?: 0
+            val pantryCount = (pantryState as? FirestoreStreamState.Success)?.data?.size ?: 0
+            val errMsg = (recipesState as? FirestoreStreamState.Error)?.message
+              ?: (pantryState as? FirestoreStreamState.Error)?.message
+            FirebaseCloudUiSnapshot(
+              isGoogleSignedIn = true,
+              googleDisplayName = user.displayName,
+              googleEmail = user.email,
+              firestoreRecipesCount = recipesCount,
+              firestorePantryCount = pantryCount,
+              firestoreErrorMessage = errMsg,
+            )
+          }
+        }
+      }
+    }
 
   private val baseStreams = combine(
     repository.preferencesFlow,
@@ -194,7 +254,7 @@ class DataManagementViewModel(
     _statusBanner.value = SensitiveLogSanitizer.sanitizeErrorMessage(throwable)
   }
 
-  val uiState: StateFlow<DataManagementUiState> = combine(
+  private val baseCombined = combine(
     baseStreams,
     accountStreams,
     auxiliaryStreams,
@@ -235,6 +295,20 @@ class DataManagementViewModel(
       lastExportPackage = ops.lastExportPackage,
       isBusy = ops.isBusy,
       statusBannerMessage = ops.statusBannerMessage,
+    )
+  }
+
+  val uiState: StateFlow<DataManagementUiState> = combine(
+    baseCombined,
+    firebaseCloudFlow,
+  ) { state, cloud ->
+    state.copy(
+      isGoogleSignedIn = cloud.isGoogleSignedIn,
+      googleDisplayName = cloud.googleDisplayName,
+      googleEmail = cloud.googleEmail,
+      firestoreRecipesCount = cloud.firestoreRecipesCount,
+      firestorePantryCount = cloud.firestorePantryCount,
+      firestoreErrorMessage = cloud.firestoreErrorMessage,
     )
   }.flowOn(Dispatchers.Default)
     .distinctUntilChanged()
@@ -404,9 +478,97 @@ class DataManagementViewModel(
     }
   }
 
+  fun continueWithGoogle(activityContext: Context) {
+    val authCtrl = googleAuthController ?: run {
+      _statusBanner.value = "Google Sign-In is unavailable in this environment."
+      return
+    }
+    viewModelScope.launch(coroutineHandler) {
+      _isBusy.value = true
+      when (val outcome = authCtrl.signInWithGoogle(activityContext)) {
+        is GoogleSignInOutcome.Success -> {
+          val prefs = repository.preferencesFlow.first()
+          val allergies = prefs.allergies.map { it.name }
+          val dietTags = prefs.strictDietaryTags.map { it.name }
+          val fsRes = firestoreKitchenRepository?.upsertUserProfile(outcome.user, allergies, dietTags)
+
+          val workerRes = repository.signInWithGoogleIdToken(outcome.googleIdToken)
+          val emailLabel = outcome.user.email ?: outcome.user.displayName ?: "Google account"
+          if (workerRes !is BackendCallResult.Success) {
+            repository.saveLocalMemberIdentity(
+              displayName = outcome.user.displayName ?: emailLabel.substringBefore("@"),
+              optionalEmail = outcome.user.email,
+            )
+          }
+          syncKitchenItemsInternal()
+          _statusBanner.value = when {
+            workerRes is BackendCallResult.Success && fsRes?.isSuccess == true ->
+              "Signed in as $emailLabel • Firebase Firestore & Cloud Sync active."
+            fsRes?.isSuccess == true ->
+              "Google Sign-In active ($emailLabel) • Cloud Firestore synced."
+            else ->
+              "Google signed in as $emailLabel."
+          }
+        }
+        GoogleSignInOutcome.Cancelled -> Unit
+        is GoogleSignInOutcome.NoAccountAvailable -> _statusBanner.value = outcome.message
+        is GoogleSignInOutcome.Error -> _statusBanner.value = outcome.message
+      }
+      _isBusy.value = false
+    }
+  }
+
+  fun syncKitchenToFirestore() {
+    if (googleAuthController?.currentUser == null || firestoreKitchenRepository == null) {
+      _statusBanner.value = "Sign in with Google first to sync kitchen records to Firestore."
+      return
+    }
+    viewModelScope.launch(coroutineHandler) {
+      _isBusy.value = true
+      val (recipesOk, pantryOk) = syncKitchenItemsInternal()
+      _statusBanner.value = "Synced $recipesOk saved/AI recipe(s) and $pantryOk pantry item(s) to Cloud Firestore."
+      _isBusy.value = false
+    }
+  }
+
+  private suspend fun syncKitchenItemsInternal(): Pair<Int, Int> {
+    val fsRepo = firestoreKitchenRepository ?: return 0 to 0
+    val user = googleAuthController?.currentUser ?: return 0 to 0
+    val prefs = repository.preferencesFlow.first()
+    fsRepo.upsertUserProfile(
+      user = user,
+      allergies = prefs.allergies.map { it.name },
+      strictDietaryTags = prefs.strictDietaryTags.map { it.name },
+    )
+    var recipesSynced = 0
+    var pantrySynced = 0
+    val savedIds = recipeRepository?.savedRecipeIds?.first().orEmpty()
+    val allRecipes = recipeRepository?.getAllRecipes().orEmpty()
+    val recipesToSync = allRecipes.filter { it.id in savedIds || it.isAiGenerated }.take(25)
+    recipesToSync.forEach { rec ->
+      if (fsRepo.syncRecipe(rec).isSuccess) recipesSynced++
+    }
+    val pantryItems = inventoryRepository?.items?.first().orEmpty().take(40)
+    pantryItems.forEach { item ->
+      if (fsRepo.syncPantryItem(item).isSuccess) pantrySynced++
+    }
+    return recipesSynced to pantrySynced
+  }
+
   fun signOutToGuest() {
     viewModelScope.launch(coroutineHandler) {
-      _statusBanner.value = repository.signOutToGuestMode()
+      _isBusy.value = true
+      val guestMsg = if (googleAuthController != null) {
+        var msg = ""
+        googleAuthController.signOut {
+          msg = repository.signOutToGuestMode()
+        }
+        msg.ifBlank { "Signed out safely. All local kitchen data remains accessible in Guest Mode." }
+      } else {
+        repository.signOutToGuestMode()
+      }
+      _statusBanner.value = guestMsg
+      _isBusy.value = false
     }
   }
 
@@ -555,9 +717,20 @@ class DataManagementViewModel(
   class Factory(
     private val repository: DataManagementRepository,
     private val householdRepository: HouseholdRepository,
+    private val googleAuthController: GoogleAuthController? = null,
+    private val firestoreKitchenRepository: FirestoreKitchenRepository? = null,
+    private val recipeRepository: RecipeRepository? = null,
+    private val inventoryRepository: InventoryRepository? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-      DataManagementViewModel(repository, householdRepository) as T
+      DataManagementViewModel(
+        repository = repository,
+        householdRepository = householdRepository,
+        googleAuthController = googleAuthController,
+        firestoreKitchenRepository = firestoreKitchenRepository,
+        recipeRepository = recipeRepository,
+        inventoryRepository = inventoryRepository,
+      ) as T
   }
 }

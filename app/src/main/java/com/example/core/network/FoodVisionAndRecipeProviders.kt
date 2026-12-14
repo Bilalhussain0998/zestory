@@ -288,7 +288,7 @@ class HttpRecipeIntelligenceProvider(
   },
 ) : RecipeIntelligenceProvider {
   override val providerName: String
-    get() = "ERNIE 5.5 Recipe Intelligence (${AppConfig.environment.label})"
+    get() = "Zestory Multi-Model AI (${AppConfig.environment.label})"
 
   override suspend fun generateAlternative(
     recipe: Recipe,
@@ -318,7 +318,7 @@ class HttpRecipeIntelligenceProvider(
       )
       if ((response["status"] as? String)?.equals("NOT_CONFIGURED", ignoreCase = true) == true) {
         return ProviderResult.NotConfigured(
-          (response["message"] as? String) ?: "ERNIE 5.5 credentials are not configured on the backend server.",
+          (response["message"] as? String) ?: "OpenRouter credentials are not configured on the backend server.",
         )
       }
       val title = (response["title"] as? String)?.ifBlank { recipe.title } ?: recipe.title
@@ -331,8 +331,10 @@ class HttpRecipeIntelligenceProvider(
         }
       }
       val substitutions = ((response["substitutions"] as? List<*>) ?: emptyList<Any>()).mapNotNull { it as? String }
+      val winningModel = (response["modelProvider"] as? String)?.takeIf { it.isNotBlank() }
+        ?: "Fastest OpenRouter Model"
       val disclaimer = (response["safetyDisclaimer"] as? String)
-        ?: "AI-adapted recipe via ERNIE 5.5. Always verify allergens and internal cooking temperatures."
+        ?: "AI-adapted recipe via $winningModel. Always verify allergens and internal cooking temperatures."
       ProviderResult.Success(
         RecipeAlternativeResponse(
           title = title,

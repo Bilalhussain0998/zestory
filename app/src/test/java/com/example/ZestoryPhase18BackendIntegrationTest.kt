@@ -105,8 +105,10 @@ class ZestoryPhase18BackendIntegrationTest {
 
     assertTrue(AppConfig.configure("https://api.zestory.example.com/api", BackendEnvironment.PRODUCTION))
     assertTrue(AppConfig.isBackendConfigured)
-    assertEquals("https://api.zestory.example.com/api/", AppConfig.effectiveBaseUrl)
+    assertTrue(AppConfig.configure(AppConfig.PRODUCTION_BACKEND_URL, BackendEnvironment.PRODUCTION))
+    assertEquals("https://zestory.graphicgrove123659.workers.dev/api/", AppConfig.effectiveBaseUrl)
     assertEquals(BackendEnvironment.PRODUCTION, AppConfig.environment)
+    assertEquals(AiOperatingMode.CONNECTED, AiProviderRegistry().operatingMode.value)
 
     AppConfig.resetToDefaults()
     assertFalse(AppConfig.isBackendConfigured)

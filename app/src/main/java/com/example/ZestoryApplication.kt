@@ -366,6 +366,14 @@ class ZestoryAppContainer(application: Application) {
     )
   }
 
+  val googleAuthController: com.example.core.firebase.GoogleAuthController by lazy {
+    com.example.core.firebase.GoogleAuthController(appContext = application)
+  }
+
+  val firestoreKitchenRepository: com.example.core.firebase.FirestoreKitchenRepository by lazy {
+    com.example.core.firebase.FirestoreKitchenRepository(appContext = application)
+  }
+
   val commandCenterRepository: com.example.core.data.CommandCenterRepository by lazy {
     com.example.core.data.CommandCenterRepository(dao = database.commandCenterDao())
   }
@@ -512,6 +520,12 @@ class ZestoryApplication : Application(), ImageLoaderFactory {
 
   override fun onCreate() {
     super.onCreate()
+    if (!com.example.core.common.AppConfig.isBackendConfigured) {
+      com.example.core.common.AppConfig.configure(
+        baseUrl = com.example.core.common.AppConfig.PRODUCTION_BACKEND_URL,
+        environment = com.example.core.common.BackendEnvironment.PRODUCTION,
+      )
+    }
     container = ZestoryAppContainer(this)
     com.example.core.cooking.CookingNotificationHelper.ensureChannel(this)
     applicationScope.launch {

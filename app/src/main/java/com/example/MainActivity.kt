@@ -295,8 +295,14 @@ private fun ZestoryMainShell(container: ZestoryAppContainer) {
     factory = DataManagementViewModel.Factory(
       repository = container.dataManagementRepository,
       householdRepository = container.householdRepository,
+      googleAuthController = container.googleAuthController,
+      firestoreKitchenRepository = container.firestoreKitchenRepository,
+      recipeRepository = container.recipeRepository,
+      inventoryRepository = container.inventoryRepository,
     ),
   )
+  val dataMgmtState by dataManagementViewModel.uiState.collectAsStateWithLifecycle()
+  val hostContext = androidx.compose.ui.platform.LocalContext.current
   val commandCenterViewModel: CommandCenterViewModel = viewModel(
     factory = CommandCenterViewModel.Factory(
       commandCenterRepository = container.commandCenterRepository,
@@ -661,6 +667,9 @@ private fun ZestoryMainShell(container: ZestoryAppContainer) {
               onOpenPrivacyDashboard = { navController.navigate(ZestoryRoutes.PRIVACY_DASHBOARD) },
               onOpenConsentManagement = { navController.navigate(ZestoryRoutes.CONSENT_MANAGEMENT) },
               onOpenSecurityCenter = { navController.navigate(ZestoryRoutes.SECURITY_CENTER) },
+              isGoogleSignedIn = dataMgmtState.isGoogleSignedIn,
+              googleEmail = dataMgmtState.googleEmail,
+              onContinueWithGoogle = { dataManagementViewModel.continueWithGoogle(hostContext) },
             )
           }
 

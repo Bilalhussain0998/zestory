@@ -144,6 +144,7 @@ object AiResponseParser {
       steps = steps,
       equipment = equipment,
       nutritionEstimate = nutrition,
+      threeDModelAssetRef = (parsedMap["threeDModelAssetRef"] as? String)?.trim()?.takeIf { it.isNotBlank() },
       isAiGenerated = true,
       isDevelopmentSample = false,
       nutritionIsEstimate = true,

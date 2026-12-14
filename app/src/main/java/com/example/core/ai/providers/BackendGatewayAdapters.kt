@@ -148,13 +148,15 @@ class ConnectedVisionAdapter(
         )
       }
       val json = SharedAiMoshi.mapAdapter.toJson(response)
+      val activeProviderLabel = (response["modelProvider"] as? String)?.takeIf { it.isNotBlank() }
+        ?: "Fastest OpenRouter Vision Model via Zestory Gateway"
       when (val parsed = AiResponseParser.parseVisionCandidatesJson(json)) {
         is AiResult.Success -> AiResult.Success(
           VisionFrameAnalysisResult(
             frameDigest = frameDigest,
             items = parsed.data,
             trackedObjectsCount = 0,
-            disclaimer = "Live NVIDIA Nemotron recognition via Zestory Gateway.",
+            disclaimer = "Live vision recognition via $activeProviderLabel.",
           ),
           provenance = AiProvenance.REAL_PROVIDER,
         )
@@ -197,7 +199,9 @@ class ConnectedRecipeGenAdapter(
         )
       }
       val raw = SharedAiMoshi.mapAdapter.toJson(response)
-      AiResponseParser.parseGeneratedRecipeJson(raw, request.allergies, request.strictDietaryTags, "ERNIE 5.5 via Zestory Gateway")
+      val winningProvider = (response["modelProvider"] as? String)?.takeIf { it.isNotBlank() }
+        ?: "Fastest OpenRouter Model via Zestory Gateway"
+      AiResponseParser.parseGeneratedRecipeJson(raw, request.allergies, request.strictDietaryTags, winningProvider)
     } catch (t: Throwable) {
       AiResult.Failure(BackendErrorClassifier.classify(t))
     }
@@ -234,16 +238,18 @@ class ConnectedRecipeEditAdapter(
         ),
       )
       if (response.isServerProviderUnconfigured()) {
-        return AiResult.Failure(AiFailure.NotConfigured("ERNIE 5.5 recipe editing requires configured server credentials."))
+        return AiResult.Failure(AiFailure.NotConfigured("OpenRouter multi-model recipe editing requires configured server credentials."))
       }
+      val winningProvider = (response["modelProvider"] as? String)?.takeIf { it.isNotBlank() }
+        ?: "Fastest OpenRouter Model Edit"
       val recipeMap = (response["updatedRecipe"] as? Map<*, *>) ?: response
       val json = SharedAiMoshi.mapAdapter.toJson(recipeMap)
-      when (val parsed = AiResponseParser.parseGeneratedRecipeJson(json, userPreferences.allergies, userPreferences.strictDietaryTags, "ERNIE 5.5 Edit")) {
+      when (val parsed = AiResponseParser.parseGeneratedRecipeJson(json, userPreferences.allergies, userPreferences.strictDietaryTags, winningProvider)) {
         is AiResult.Success -> AiResult.Success(
           RecipeEditResult(
             updatedRecipe = parsed.data.recipe,
             modifiedFields = listOf(request.operation.label),
-            editSummary = (response["editSummary"] as? String) ?: "Updated via ERNIE 5.5",
+            editSummary = (response["editSummary"] as? String) ?: "Updated via $winningProvider",
             untouchedStepNumbers = emptyList(),
           ),
           provenance = AiProvenance.REAL_PROVIDER,

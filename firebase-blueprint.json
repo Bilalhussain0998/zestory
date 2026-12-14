@@ -1,0 +1,72 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Zestory user profile and dietary safety preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "User email from Google Sign-In" },
+        "allergies": { "type": "array", "items": { "type": "string" } },
+        "strictDietaryTags": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudRecipe": {
+      "title": "CloudRecipe",
+      "description": "Saved or AI-generated recipe synchronized for an authenticated user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "cuisine": { "type": "string" },
+        "mealType": { "type": "string" },
+        "cookMinutes": { "type": "integer" },
+        "prepMinutes": { "type": "integer" },
+        "defaultServings": { "type": "integer" },
+        "aiGenerated": { "type": "boolean" },
+        "threeDModelAssetRef": { "type": "string" },
+        "ingredientsSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "createdAt", "updatedAt"]
+    },
+    "PantryCloudItem": {
+      "title": "PantryCloudItem",
+      "description": "Kitchen pantry inventory item synchronized for an authenticated user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "name": { "type": "string" },
+        "storageLocation": { "type": "string" },
+        "quantityLabel": { "type": "string" },
+        "freshnessLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "storageLocation", "createdAt", "updatedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and dietary preferences document"
+    },
+    "/users/{userId}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/CloudRecipe" },
+      "description": "User's cloud-synced saved and AI-generated recipes"
+    },
+    "/users/{userId}/pantry/{itemId}": {
+      "schema": { "$ref": "#/entities/PantryCloudItem" },
+      "description": "User's cloud-synced kitchen pantry items"
+    }
+  }
+}

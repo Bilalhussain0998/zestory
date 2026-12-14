@@ -50,7 +50,9 @@ export interface WorkerEnv {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_API_ENDPOINT?: string;
   OPENROUTER_VISION_MODEL?: string;
+  OPENROUTER_VISION_MODELS?: string;
   OPENROUTER_RECIPE_MODEL?: string;
+  OPENROUTER_RECIPE_MODELS?: string;
   OPENROUTER_SITE_URL?: string;
   MEDIA_CDN_BASE_URL?: string;
   ADMOB_ADS_ENABLED?: string;

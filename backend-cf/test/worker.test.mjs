@@ -757,3 +757,86 @@ test('D1 blob fallback works seamlessly for backups and readiness when R2 STORAG
   assert.equal(downloaded.status, 200);
   assert.equal(downloaded.data, payload.toString('utf8'));
 });
+
+test('OpenRouter multi-model race picks fastest valid model response and aborts slower models', async () => {
+  const { req } = createTestHarness({
+    OPENROUTER_API_KEY: 'sk-or-v1-race-key',
+    OPENROUTER_RECIPE_MODELS: 'baidu/ernie-4.5-300b-a47b,google/gemini-2.0-flash-exp:free,qwen/qwen3-235b-a22b:free',
+  });
+  const user = await req('POST', '/api/v1/auth/signup', {
+    body: { email: 'racer@example.com', passwordPlaintext: 'RacePass1234', displayName: 'Speed Chef' },
+  });
+  const token = user.data.accessToken;
+
+  const abortedModels = [];
+  const calledModels = [];
+
+  const racingFetch = async (_url, init) => {
+    const parsedBody = JSON.parse(init.body);
+    const model = parsedBody.model;
+    calledModels.push(model);
+
+    if (model === 'baidu/ernie-4.5-300b-a47b') {
+      // Simulate slow primary model aborted when faster model wins
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, 400);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(t);
+          abortedModels.push(model);
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }
+
+    if (model === 'qwen/qwen3-235b-a22b:free') {
+      // Simulate upstream 502 error ignored while valid branch wins
+      return new Response('Upstream error', { status: 502 });
+    }
+
+    // Fastest valid responder (google/gemini-2.0-flash-exp:free)
+    return new Response(
+      JSON.stringify({
+        model: 'google/gemini-2.0-flash-exp:free',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                title: 'Crispy Herb Garlic Salmon',
+                description: 'Fast pan-seared fillet with lemon',
+                cuisine: 'Mediterranean',
+                mealType: 'DINNER',
+                difficulty: 'EASY',
+                prepMinutes: 8,
+                cookMinutes: 14,
+                servingCount: 2,
+                ingredients: [
+                  { name: 'Salmon Fillet', quantity: 2, unit: 'pcs' },
+                  { name: 'Lemon', quantity: 1, unit: 'whole' },
+                ],
+                steps: [{ stepNumber: 1, title: 'Sear', instruction: 'Sear salmon skin-side down for 5 min.', durationMinutes: 5 }],
+                nutrition: { caloriesPerServing: 420, proteinGrams: 34, carbsGrams: 4, fatGrams: 28 },
+              }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 90, completion_tokens: 110 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const res = await req(
+    'POST',
+    '/api/v1/ai-gateway/recipes/generate',
+    { token, body: { ingredients: ['Salmon Fillet', 'Lemon'] } },
+    { fetchImpl: racingFetch },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.data.winningModel, 'google/gemini-2.0-flash-exp:free');
+  assert.equal(res.data.modelProvider, 'OpenRouter (google/gemini-2.0-flash-exp:free)');
+  assert.equal(res.data.title, 'Crispy Herb Garlic Salmon');
+  assert.ok(calledModels.length >= 3);
+  assert.equal(abortedModels.includes('baidu/ernie-4.5-300b-a47b'), true);
+});
+

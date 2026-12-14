@@ -1,0 +1,143 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'allergies',
+          'strictDietaryTags',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidString(data.displayName, 1, 100)
+        && (!('email' in data) || data.email == null || isValidString(data.email, 3, 200))
+        && (!('allergies' in data) || (data.allergies is list && data.allergies.size() <= 30))
+        && (!('strictDietaryTags' in data) || (data.strictDietaryTags is list && data.strictDietaryTags.size() <= 30))
+        && data.createdAt is timestamp
+        && data.createdAt <= request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudRecipe(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId',
+          'title',
+          'subtitle',
+          'cuisine',
+          'mealType',
+          'cookMinutes',
+          'prepMinutes',
+          'defaultServings',
+          'aiGenerated',
+          'threeDModelAssetRef',
+          'ingredientsSummary',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId == userId
+        && isValidString(data.title, 1, 160)
+        && (!('subtitle' in data) || data.subtitle == null || isValidString(data.subtitle, 0, 500))
+        && (!('cuisine' in data) || data.cuisine == null || isValidString(data.cuisine, 0, 80))
+        && (!('mealType' in data) || data.mealType == null || isValidString(data.mealType, 0, 40))
+        && (!('cookMinutes' in data) || (data.cookMinutes is int && data.cookMinutes >= 0 && data.cookMinutes <= 1440))
+        && (!('prepMinutes' in data) || (data.prepMinutes is int && data.prepMinutes >= 0 && data.prepMinutes <= 1440))
+        && (!('defaultServings' in data) || (data.defaultServings is int && data.defaultServings >= 1 && data.defaultServings <= 50))
+        && (!('aiGenerated' in data) || data.aiGenerated is bool)
+        && (!('threeDModelAssetRef' in data) || data.threeDModelAssetRef == null || isValidString(data.threeDModelAssetRef, 0, 200))
+        && (!('ingredientsSummary' in data) || data.ingredientsSummary == null || isValidString(data.ingredientsSummary, 0, 2000))
+        && data.createdAt is timestamp
+        && data.createdAt <= request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time;
+    }
+
+    function isValidPantryItem(data, userId) {
+      return data.keys().hasAll(['userId', 'name', 'storageLocation', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId',
+          'name',
+          'storageLocation',
+          'quantityLabel',
+          'freshnessLabel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId == userId
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.storageLocation, 1, 60)
+        && (!('quantityLabel' in data) || data.quantityLabel == null || isValidString(data.quantityLabel, 0, 80))
+        && (!('freshnessLabel' in data) || data.freshnessLabel == null || isValidString(data.freshnessLabel, 0, 80))
+        && data.createdAt is timestamp
+        && data.createdAt <= request.time
+        && data.updatedAt is timestamp
+        && data.updatedAt <= request.time;
+    }
+
+    // ===============================================================
+    // Collections
+    // ===============================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUserProfile(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isOwner(userId);
+
+      match /recipes/{recipeId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCloudRecipe(incoming(), userId);
+        allow update: if isOwner(userId)
+          && isValidCloudRecipe(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId);
+      }
+
+      match /pantry/{itemId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidPantryItem(incoming(), userId);
+        allow update: if isOwner(userId)
+          && isValidPantryItem(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt;
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
