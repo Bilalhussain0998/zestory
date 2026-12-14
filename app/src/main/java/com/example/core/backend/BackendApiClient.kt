@@ -479,8 +479,8 @@ object BackendHttpClientFactory {
   ): OkHttpClient {
     val builder = OkHttpClient.Builder()
       .connectTimeout(12, TimeUnit.SECONDS)
-      .readTimeout(25, TimeUnit.SECONDS)
-      .writeTimeout(25, TimeUnit.SECONDS)
+      .readTimeout(35, TimeUnit.SECONDS)
+      .writeTimeout(35, TimeUnit.SECONDS)
       .followRedirects(false)
       .followSslRedirects(false)
       .addInterceptor(CorrelationAndAuthInterceptor(accessTokenProvider))

@@ -82,6 +82,7 @@ class AiGateway(
     averageLuma: Double,
     isOnline: Boolean,
     localeCode: String,
+    forceRefresh: Boolean = false,
   ): AiResult<VisionFrameAnalysisResult> {
     enforcePrivacyGate(AiCapability.FOOD_RECOGNITION)?.let { return it }
     val prepared = visionFrameProcessor.prepareFrame(
@@ -90,6 +91,7 @@ class AiGateway(
       heightPx = heightPx,
       averageLuma = averageLuma,
       isOnline = isOnline && currentMode == AiOperatingMode.CONNECTED,
+      forceBypassThrottle = forceRefresh,
     )
     val digest = when (prepared) {
       is PreparedVisionFrame.Ready -> prepared.frameDigest
@@ -103,7 +105,7 @@ class AiGateway(
     return requestManager.execute(
       capability = AiCapability.FOOD_RECOGNITION,
       dedupKey = "vision:$digest:$localeCode:${currentMode.name}",
-      useCache = true,
+      useCache = !forceRefresh,
       isVisionFrame = true,
     ) { _, _ ->
       val result = visionSelector(currentMode).recognizeFoodFrame(

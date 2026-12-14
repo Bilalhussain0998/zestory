@@ -94,6 +94,18 @@ export async function requireAuth(request: Request, env: WorkerEnv): Promise<Aut
   };
 }
 
+export async function optionalAuth(request: Request, env: WorkerEnv): Promise<AuthPrincipal | null> {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) {
+    return null;
+  }
+  try {
+    return await requireAuth(request, env);
+  } catch {
+    return null;
+  }
+}
+
 export async function recordAudit(
   env: WorkerEnv,
   userId: string | null,

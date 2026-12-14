@@ -91,26 +91,52 @@ object IngredientIntelligenceEngine {
   private val synonymMap = mapOf(
     "roma tomato" to "tomato",
     "cherry tomatoes" to "tomato",
+    "cherry tomato" to "tomato",
     "heirloom tomato" to "tomato",
     "tomatoes" to "tomato",
+    "tamatar" to "tomato",
     "scallion" to "green onion",
     "scallions" to "green onion",
     "spring onion" to "green onion",
+    "spring onions" to "green onion",
+    "red onion" to "onion",
+    "yellow onion" to "onion",
+    "white onion" to "onion",
+    "onions" to "onion",
+    "pyaz" to "onion",
     "garlic clove" to "garlic",
     "garlic cloves" to "garlic",
+    "lehsan" to "garlic",
     "extra virgin olive oil" to "olive oil",
     "evoo" to "olive oil",
     "lemons" to "lemon",
+    "nimbu" to "lemon",
     "avocados" to "avocado",
+    "eggs" to "egg",
+    "anda" to "egg",
+    "potatoes" to "potato",
+    "aloo" to "potato",
+    "baby spinach" to "spinach",
+    "palak" to "spinach",
     "salmon fillet" to "salmon",
+    "salmon fillets" to "salmon",
     "atlantic salmon" to "salmon",
     "chicken breast" to "chicken",
+    "chicken breasts" to "chicken",
+    "murghi" to "chicken",
     "garbanzo beans" to "chickpeas",
     "chickpea" to "chickpeas",
     "greek yogurt" to "yogurt",
+    "dahi" to "yogurt",
     "bell peppers" to "bell pepper",
     "coriander leaves" to "cilantro",
+    "coriander" to "cilantro",
+    "dhania" to "cilantro",
     "prawns" to "shrimp",
+    "spaghetti" to "pasta",
+    "penne" to "pasta",
+    "basmati rice" to "rice",
+    "jasmine rice" to "rice",
   )
 
   fun canonicalKey(rawName: String): String {
@@ -125,13 +151,13 @@ object IngredientIntelligenceEngine {
     if (tokens.size > 1 && tokens.first() in formKeywords.keys) {
       val stripped = tokens.drop(1).joinToString(" ")
       if (stripped in distinctProtectedPhrases) return stripped
-      return synonymMap[stripped] ?: singularizeSafe(stripped)
+      return synonymMap[stripped] ?: IngredientIdentityResolver.normalizeKey(stripped)
     }
     return IngredientIdentityResolver.normalizeKey(cleaned)
   }
 
   private fun singularizeSafe(word: String): String {
-    if (word.length > 4 && word.endsWith("s") && !word.endsWith("ss") &&
+    if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") &&
       word != "chickpeas" && word != "couscous" && word != "asparagus"
     ) {
       return word.removeSuffix("s")

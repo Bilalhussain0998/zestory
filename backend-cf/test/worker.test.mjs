@@ -840,3 +840,115 @@ test('OpenRouter multi-model race picks fastest valid model response and aborts 
   assert.equal(abortedModels.includes('baidu/ernie-4.5-300b-a47b'), true);
 });
 
+test('Guest mode can run AI vision scanner without login token and normalizes shorthand vision detections', async () => {
+  const { req } = createTestHarness({ OPENROUTER_API_KEY: 'sk-or-v1-guest-key' });
+  const guestVisionFetch = async () =>
+    new Response(
+      JSON.stringify({
+        model: 'nvidia/nemotron-3.5-super-vl:free',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                detections: [
+                  {
+                    name: 'Red Onion',
+                    confidenceClassification: 'HIGH',
+                    boundingBox: { left: 0.2, top: 0.2, right: 0.6, bottom: 0.6 },
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+
+  const res = await req(
+    'POST',
+    '/api/v1/ai-gateway/vision/recognize',
+    { body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg', localeCode: 'en-US' } },
+    { fetchImpl: guestVisionFetch },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.data.status, 'OK');
+  assert.equal(res.data.winningModel, 'nvidia/nemotron-3.5-super-vl:free');
+  assert.equal(res.data.detections.length, 1);
+  assert.deepEqual(res.data.detections[0].candidateFoodNames, ['Red Onion']);
+  assert.equal(res.data.detections[0].normalizedIdentity, 'red onion');
+  assert.equal('boundingBox' in res.data.detections[0], false);
+});
+
+test('OpenRouter vision strips <think> blocks, accepts ingredients alias + numeric confidence, and recovers from 404 retired slugs via live /models catalog', async () => {
+  const { req } = createTestHarness({
+    OPENROUTER_API_KEY: 'sk-or-v1-recovery-key',
+    OPENROUTER_VISION_MODEL: 'retired/dead-vision-model:free',
+    OPENROUTER_VISION_MODELS: 'retired/dead-vision-model:free',
+  });
+
+  const recoveryFetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.endsWith('/api/v1/models')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'live/fresh-vision-model:free',
+              architecture: { input_modalities: ['text', 'image'], modality: 'text+image->text' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const body = JSON.parse(init.body);
+    if (body.model !== 'live/fresh-vision-model:free') {
+      return new Response(JSON.stringify({ error: { message: `${body.model} is not a valid model ID` } }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(
+      JSON.stringify({
+        model: 'live/fresh-vision-model:free',
+        choices: [
+          {
+            message: {
+              content:
+                '<think>Scanning image carefully...</think>\n```json\n' +
+                JSON.stringify({
+                  ingredients: [
+                    { name: 'Garlic Cloves', confidence: 0.88 },
+                    { displayName: 'Fresh Spinach', confidence: 0.62 },
+                  ],
+                }) +
+                '\n```',
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const res = await req(
+    'POST',
+    '/api/v1/ai-gateway/vision/recognize',
+    { body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg', localeCode: 'en-US' } },
+    { fetchImpl: recoveryFetch },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.data.winningModel, 'live/fresh-vision-model:free');
+  assert.equal(res.data.detections.length, 2);
+  assert.deepEqual(res.data.detections[0].candidateFoodNames, ['Garlic Cloves']);
+  assert.equal(res.data.detections[0].confidenceClassification, 'HIGH');
+  assert.equal(res.data.detections[0].confirmationRequired, false);
+  assert.deepEqual(res.data.detections[1].candidateFoodNames, ['Fresh Spinach']);
+  assert.equal(res.data.detections[1].confidenceClassification, 'NEEDS_CONFIRMATION');
+  assert.equal(res.data.detections[1].confirmationRequired, true);
+});

@@ -199,11 +199,19 @@ class RecipeRepository(
   ): List<RecipeMatchResult> {
     val selectedIngredients = availableIngredients.filter { it.isSelected }
     val scannerKeys = selectedIngredients
-      .map { IngredientIdentityResolver.normalizeKey(it.displayName) }
+      .flatMap { ing ->
+        com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(
+          ing.normalizedKey.ifBlank { ing.displayName },
+        ) + com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(ing.displayName)
+      }
       .toSet()
     val inventoryKeys = inventoryItems
       .filter { !it.isArchived && it.activeBatches.isNotEmpty() }
-      .map { IngredientIdentityResolver.normalizeKey(it.canonicalKey) }
+      .flatMap { item ->
+        com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(
+          item.canonicalKey.ifBlank { item.displayName },
+        ) + com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(item.displayName)
+      }
       .toSet()
     val ownedKeys = scannerKeys + inventoryKeys
     val hasUncertain = selectedIngredients.any { it.confidenceTier != ConfidenceTier.HIGH }
@@ -227,8 +235,9 @@ class RecipeRepository(
         val missingOptional = mutableListOf<com.example.core.model.RecipeIngredient>()
 
         for (ing in recipe.ingredients) {
-          val key = IngredientIdentityResolver.normalizeKey(ing.normalizedKey)
-          if (ownedKeys.contains(key)) {
+          val ingKeys = com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(ing.normalizedKey) +
+            com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(ing.name)
+          if (ingKeys.any { it in ownedKeys }) {
             available.add(ing)
           } else if (ing.isOptional) {
             missingOptional.add(ing)

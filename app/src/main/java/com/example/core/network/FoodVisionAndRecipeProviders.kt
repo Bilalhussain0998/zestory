@@ -108,43 +108,171 @@ interface FoodVisionProvider {
  * 3. Ingredient Identity Resolution & Normalization.
  */
 object IngredientIdentityResolver {
+  private val distinctProtectedPhrases = setOf(
+    "almond milk",
+    "oat milk",
+    "soy milk",
+    "coconut milk",
+    "apple cider vinegar",
+    "peanut butter",
+    "almond butter",
+    "sunflower seed butter",
+    "sesame oil",
+    "olive oil",
+    "rice vinegar",
+    "sweet potato",
+    "green onion",
+    "bell pepper",
+    "black pepper",
+    "cayenne pepper",
+    "red pepper flakes",
+    "pie crust",
+    "mixed berries",
+    "brown rice",
+  )
+
+  private val strippableModifiers = setOf(
+    "fresh",
+    "organic",
+    "raw",
+    "ripe",
+    "large",
+    "medium",
+    "small",
+    "red",
+    "yellow",
+    "white",
+    "purple",
+    "baby",
+    "whole",
+    "chopped",
+    "diced",
+    "sliced",
+    "minced",
+  )
+
+  private val nonSingularPluralWords = setOf(
+    "chickpeas",
+    "couscous",
+    "asparagus",
+    "mixed berries",
+    "berries",
+    "hummus",
+    "oats",
+  )
+
   private val synonyms = mapOf(
     "roma tomato" to "tomato",
     "cherry tomatoes" to "tomato",
+    "cherry tomato" to "tomato",
     "heirloom tomato" to "tomato",
     "tomatoes" to "tomato",
+    "tamatar" to "tomato",
     "scallion" to "green onion",
+    "scallions" to "green onion",
     "spring onion" to "green onion",
+    "spring onions" to "green onion",
+    "red onion" to "onion",
+    "yellow onion" to "onion",
+    "white onion" to "onion",
+    "onions" to "onion",
+    "pyaz" to "onion",
+    "piyaz" to "onion",
     "garlic clove" to "garlic",
     "garlic cloves" to "garlic",
+    "lehsan" to "garlic",
+    "lahsun" to "garlic",
     "extra virgin olive oil" to "olive oil",
     "evoo" to "olive oil",
     "lemons" to "lemon",
+    "lemon juice" to "lemon",
+    "nimbu" to "lemon",
+    "limes" to "lime",
     "lime juice" to "lime",
     "avocados" to "avocado",
+    "eggs" to "egg",
+    "anda" to "egg",
+    "anday" to "egg",
+    "potatoes" to "potato",
+    "aloo" to "potato",
+    "alu" to "potato",
+    "baby spinach" to "spinach",
+    "fresh spinach" to "spinach",
+    "palak" to "spinach",
     "salmon fillet" to "salmon",
+    "salmon fillets" to "salmon",
+    "atlantic salmon" to "salmon",
     "chicken breast" to "chicken",
+    "chicken breasts" to "chicken",
+    "murghi" to "chicken",
+    "murgi" to "chicken",
     "garbanzo beans" to "chickpeas",
     "chickpea" to "chickpeas",
+    "chana" to "chickpeas",
     "greek yogurt" to "yogurt",
+    "dahi" to "yogurt",
     "bell peppers" to "bell pepper",
+    "capsicum" to "bell pepper",
+    "coriander" to "cilantro",
+    "coriander leaves" to "cilantro",
+    "dhania" to "cilantro",
+    "dhaniya" to "cilantro",
+    "prawns" to "shrimp",
+    "basmati rice" to "rice",
+    "jasmine rice" to "rice",
+    "spaghetti" to "pasta",
+    "penne" to "pasta",
+    "feta cheese" to "feta",
+    "parmigiano" to "parmesan",
+    "sourdough bread" to "sourdough",
+    "bread" to "sourdough",
+    "berries" to "mixed berries",
+    "blueberries" to "mixed berries",
+    "strawberries" to "mixed berries",
+    "raspberries" to "mixed berries",
   )
 
   fun normalizeKey(rawName: String): String {
-    val cleaned = rawName.trim().lowercase().replace(Regex("\\s+"), " ")
-    return synonyms[cleaned] ?: cleaned.removeSuffix("s").takeIf {
-      cleaned.length > 4 && cleaned.endsWith("s") && !cleaned.endsWith("ss") && cleaned != "chickpeas" && cleaned != "couscous" && cleaned != "asparagus"
-    } ?: cleaned
+    var cleaned = rawName.trim().lowercase().replace(Regex("\\s+"), " ")
+    if (cleaned.isBlank()) return ""
+    distinctProtectedPhrases.firstOrNull { cleaned == it || cleaned.startsWith("$it ") }?.let { return it }
+    synonyms[cleaned]?.let { return it }
+
+    val tokens = cleaned.split(" ").toMutableList()
+    while (tokens.size > 1 && tokens.first() in strippableModifiers) {
+      val candidateWithoutFirst = tokens.drop(1).joinToString(" ")
+      if (candidateWithoutFirst in distinctProtectedPhrases) {
+        return candidateWithoutFirst
+      }
+      tokens.removeAt(0)
+      val joined = tokens.joinToString(" ")
+      synonyms[joined]?.let { return it }
+    }
+    cleaned = tokens.joinToString(" ")
+    distinctProtectedPhrases.firstOrNull { cleaned == it }?.let { return it }
+    synonyms[cleaned]?.let { return it }
+
+    return when {
+      cleaned in nonSingularPluralWords -> cleaned
+      cleaned.endsWith("oes") && cleaned.length > 4 -> cleaned.removeSuffix("es")
+      cleaned.length > 3 && cleaned.endsWith("s") && !cleaned.endsWith("ss") -> cleaned.removeSuffix("s")
+      else -> cleaned
+    }.let { synonyms[it] ?: it }
   }
 
   fun inferCategory(name: String): IngredientCategory {
     val key = normalizeKey(name)
     return when {
-      key in listOf("tomato", "avocado", "lemon", "garlic", "basil", "asparagus", "spinach", "onion", "cucumber", "parsley", "mint", "bell pepper", "mixed berries", "blueberry", "strawberry") -> IngredientCategory.PRODUCE
-      key in listOf("salmon", "chicken", "egg", "eggs", "shrimp", "tofu") -> IngredientCategory.MEAT_SEAFOOD
-      key in listOf("milk", "butter", "cheese", "feta", "parmesan", "yogurt") -> IngredientCategory.DAIRY
+      key in listOf(
+        "tomato", "avocado", "lemon", "lime", "garlic", "basil", "asparagus", "spinach",
+        "onion", "green onion", "cucumber", "parsley", "mint", "cilantro", "bell pepper",
+        "potato", "sweet potato", "ginger", "carrot", "broccoli", "mushroom", "mixed berries",
+        "blueberry", "strawberry",
+      ) -> IngredientCategory.PRODUCE
+      key in listOf("salmon", "chicken", "egg", "shrimp", "tofu", "beef", "lamb", "fish") -> IngredientCategory.MEAT_SEAFOOD
+      key in listOf("milk", "butter", "cheese", "feta", "parmesan", "yogurt", "cream", "cheddar", "mozzarella") -> IngredientCategory.DAIRY
       key in listOf("olive oil", "quinoa", "chickpeas", "tahini", "pasta", "rice", "flour", "sugar", "honey", "salt", "black pepper", "soy sauce") -> IngredientCategory.PANTRY
-      key in listOf("bread", "sourdough", "pita", "pie crust") -> IngredientCategory.BAKERY
+      key in listOf("bread", "sourdough", "pita", "pie crust", "naan", "roti") -> IngredientCategory.BAKERY
       else -> IngredientCategory.OTHER
     }
   }
@@ -277,7 +405,8 @@ class HttpFoodVisionProvider(
       }
       ProviderResult.Success(mapped)
     } catch (t: Throwable) {
-      ProviderResult.NetworkError("Food vision gateway request failed: ${t.localizedMessage ?: "network error"}")
+      val classified = com.example.core.ai.providers.BackendErrorClassifier.classify(t)
+      ProviderResult.NetworkError(classified.message)
     }
   }
 }

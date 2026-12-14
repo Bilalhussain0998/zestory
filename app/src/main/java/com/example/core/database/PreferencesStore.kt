@@ -423,7 +423,7 @@ class PreferencesStore(private val context: Context) {
         consentPolicyVersion = prefs[Keys.GOV_POLICY_VERSION] ?: SecurityGovernanceConstants.CURRENT_POLICY_VERSION,
         cameraVisionProcessingConsent = prefs[Keys.GOV_CAMERA_CONSENT] ?: true,
         voiceInputEnabled = prefs[Keys.GOV_VOICE_INPUT] ?: true,
-        aiCloudProcessingConsent = prefs[Keys.GOV_AI_CLOUD_CONSENT] ?: false,
+        aiCloudProcessingConsent = prefs[Keys.GOV_AI_CLOUD_CONSENT] ?: true,
         optionalAnalyticsEnabled = prefs[Keys.GOV_OPTIONAL_ANALYTICS] ?: false,
         hideSensitiveNotificationsOnLockScreen = prefs[Keys.GOV_HIDE_LOCKSCREEN] ?: true,
         tempFileRetentionHours = (prefs[Keys.GOV_TEMP_RETENTION_HOURS] ?: 24).coerceIn(1, 168),

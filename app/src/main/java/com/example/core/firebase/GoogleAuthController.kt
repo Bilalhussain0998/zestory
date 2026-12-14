@@ -14,6 +14,7 @@ import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -44,20 +45,35 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 class GoogleAuthController(
   private val appContext: Context,
-  private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+  private val injectedAuth: FirebaseAuth? = null,
 ) {
+  private val auth: FirebaseAuth? by lazy {
+    injectedAuth ?: runCatching {
+      if (FirebaseApp.getApps(appContext).isEmpty()) {
+        FirebaseApp.initializeApp(appContext)
+      }
+      FirebaseAuth.getInstance()
+    }.getOrNull()
+  }
+
   private val credentialManager: CredentialManager = CredentialManager.create(appContext)
 
   val currentUser: FirebaseUser?
-    get() = auth.currentUser
+    get() = auth?.currentUser
 
   fun observeAuthUser(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-      trySend(firebaseAuth.currentUser)
+    val firebaseAuth = auth
+    if (firebaseAuth == null) {
+      trySend(null)
+      close()
+      return@callbackFlow
     }
-    auth.addAuthStateListener(listener)
-    trySend(auth.currentUser)
-    awaitClose { auth.removeAuthStateListener(listener) }
+    val listener = FirebaseAuth.AuthStateListener { instance ->
+      trySend(instance.currentUser)
+    }
+    firebaseAuth.addAuthStateListener(listener)
+    trySend(firebaseAuth.currentUser)
+    awaitClose { firebaseAuth.removeAuthStateListener(listener) }
   }
 
   suspend fun signInWithGoogle(activityContext: Context): GoogleSignInOutcome {
@@ -77,7 +93,7 @@ class GoogleAuthController(
   }
 
   suspend fun tryAutoSignIn(activityContext: Context): GoogleSignInOutcome {
-    if (auth.currentUser != null) {
+    if (auth?.currentUser != null) {
       return GoogleSignInOutcome.Cancelled
     }
     val activity = activityContext.findActivity() ?: return GoogleSignInOutcome.Cancelled
@@ -106,7 +122,9 @@ class GoogleAuthController(
       if (cred is CustomCredential && cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
         val googleCred = GoogleIdTokenCredential.createFrom(cred.data)
         val idToken = googleCred.idToken
-        val authResult = auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+        val firebaseAuth = auth
+          ?: return GoogleSignInOutcome.Error("Firebase Auth is not initialized on this device.")
+        val authResult = firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
         val firebaseUser = authResult.user
           ?: return GoogleSignInOutcome.Error("Google sign-in completed but user session was empty.")
         GoogleSignInOutcome.Success(user = firebaseUser, googleIdToken = idToken)
@@ -131,7 +149,7 @@ class GoogleAuthController(
   suspend fun signOut(beforeFirebaseSignOut: suspend () -> Unit = {}) {
     withContext(NonCancellable) {
       runCatching { beforeFirebaseSignOut() }
-      runCatching { auth.signOut() }
+      runCatching { auth?.signOut() }
       runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
     }
   }

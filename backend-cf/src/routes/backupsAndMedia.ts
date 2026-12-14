@@ -80,6 +80,9 @@ export async function handleBackupAndMediaRoutes(
   request: Request,
   env: WorkerEnv,
 ): Promise<Response | null> {
+  if (!subPath.startsWith('/api/v1/backups') && !subPath.startsWith('/api/v1/media')) {
+    return null;
+  }
   const maxBytes = Number(env.MAX_UPLOAD_BYTES ?? 10 * 1024 * 1024) || 10 * 1024 * 1024;
   const secrets = resolveSecrets(env);
 

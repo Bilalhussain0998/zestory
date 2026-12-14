@@ -75,11 +75,26 @@ interface ZestoryBackendGatewayApi {
 
 object BackendErrorClassifier {
   fun classify(throwable: Throwable): AiFailure = when (throwable) {
-    is HttpException -> when (throwable.code()) {
-      401, 403 -> AiFailure.InvalidCredentials("Backend rejected AI gateway credentials (${throwable.code()}).")
-      429 -> AiFailure.RateLimited("AI provider rate limit reached (${throwable.code()}). Please wait briefly.")
-      in 500..599 -> AiFailure.BackendUnavailable("Backend AI gateway error (${throwable.code()}).")
-      else -> AiFailure.InvalidResponse("Unexpected gateway HTTP ${throwable.code()}.")
+    is HttpException -> {
+      val serverDetail = runCatching {
+        val raw = throwable.response()?.errorBody()?.string()?.trim().orEmpty()
+        if (raw.isBlank()) {
+          ""
+        } else {
+          val parsed = SharedAiMoshi.mapAdapter.fromJson(raw)
+          val code = (parsed?.get("code") as? String)?.trim()
+          val msg = (parsed?.get("message") as? String)?.trim()
+          listOfNotNull(code?.takeIf { it.isNotBlank() }, msg?.takeIf { it.isNotBlank() })
+            .joinToString(": ")
+        }
+      }.getOrNull().orEmpty().let { com.example.core.security.SensitiveLogSanitizer.sanitizeDetail(it, 180) }
+      val suffix = if (serverDetail.isNotBlank()) " $serverDetail" else ""
+      when (throwable.code()) {
+        401, 403 -> AiFailure.InvalidCredentials("Backend rejected AI gateway credentials (${throwable.code()}).$suffix")
+        429 -> AiFailure.RateLimited("AI provider rate limit reached (${throwable.code()}). Please wait briefly.$suffix")
+        in 500..599 -> AiFailure.BackendUnavailable("Backend AI gateway error (${throwable.code()}).$suffix")
+        else -> AiFailure.InvalidResponse("Unexpected gateway HTTP ${throwable.code()}.$suffix")
+      }
     }
     is IOException -> AiFailure.BackendUnavailable("Unable to reach Zestory backend gateway: ${throwable.localizedMessage ?: "network error"}")
     else -> AiFailure.InvalidResponse("AI gateway communication error: ${throwable.localizedMessage ?: "unknown"}")

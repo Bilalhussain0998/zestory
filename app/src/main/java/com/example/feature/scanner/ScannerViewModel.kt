@@ -3,6 +3,7 @@ package com.example.feature.scanner
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,22 +13,32 @@ import com.example.core.ai.validation.AiFailure
 import com.example.core.ai.validation.AiResult
 import com.example.core.common.AppConfig
 import com.example.core.common.DeviceCapabilityMonitor
+import com.example.core.common.ImageCompressionHelper
 import com.example.core.data.ScannerSessionRepository
+import com.example.core.data.SecurityAuditRepository
+import com.example.core.model.ConfidenceTier
+import com.example.core.model.ConsentCategory
 import com.example.core.model.DetectedIngredient
+import com.example.core.model.DetectionSource
+import com.example.core.model.FreshnessObservation
 import com.example.core.model.IngredientCategory
 import com.example.core.model.ScannerDetectionStatus
 import com.example.core.network.FoodVisionProvider
+import com.example.core.network.IngredientIdentityResolver
 import com.example.core.network.StructuredIngredientDataset
 import com.example.core.network.StructuredIngredientEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ScannerUiState(
   val detectedIngredients: List<DetectedIngredient> = emptyList(),
@@ -44,6 +55,9 @@ data class ScannerUiState(
   val detectionStatus: ScannerDetectionStatus = ScannerDetectionStatus.Idle,
   val providerNotice: String? = null,
   val freshnessBanner: String? = null,
+  val needsAiConsentEnable: Boolean = false,
+  val captureTrigger: Int = 0,
+  val hasLatestFrame: Boolean = false,
   val structuredSuggestions: List<StructuredIngredientEntry> = StructuredIngredientDataset.entries,
 )
 
@@ -52,18 +66,28 @@ class ScannerViewModel(
   @Suppress("unused") private val foodVisionProvider: FoodVisionProvider,
   private val aiGateway: AiGateway,
   private val capabilityMonitor: DeviceCapabilityMonitor? = null,
+  private val securityAuditRepository: SecurityAuditRepository? = null,
 ) : ViewModel() {
 
   private val _controls = MutableStateFlow(ScannerControlsState())
   private var lastFrameAnalyzedAtMs: Long = 0L
   private var frameCounter: Int = 0
   private var analysisJob: Job? = null
+  private var frameCaptureTimeoutJob: Job? = null
+
+  @Volatile
+  private var latestJpegFrame: Triple<ByteArray, Int, Int>? = null
+
+  @Volatile
+  private var latestAverageLuma: Double = 110.0
+
   private val analysisErrorHandler = CoroutineExceptionHandler { _, throwable ->
     if (throwable !is CancellationException) {
       _controls.value = _controls.value.copy(
         detectionStatus = ScannerDetectionStatus.ConnectionIssueRetrying(
           throwable.localizedMessage ?: "Transient frame analysis error",
         ),
+        providerNotice = throwable.localizedMessage ?: "Vision scan encountered a temporary error.",
       )
     }
   }
@@ -89,6 +113,9 @@ class ScannerViewModel(
       detectionStatus = controls.detectionStatus,
       providerNotice = controls.providerNotice,
       freshnessBanner = controls.freshnessBanner,
+      needsAiConsentEnable = controls.needsAiConsentEnable,
+      captureTrigger = controls.captureTrigger,
+      hasLatestFrame = controls.hasLatestFrame,
     )
   }.stateIn(
     scope = viewModelScope,
@@ -106,8 +133,8 @@ class ScannerViewModel(
         ScannerDetectionStatus.Idle
       else -> ScannerDetectionStatus.ScanningForIngredients
     }
-    val notice = if (!AppConfig.isBackendConfigured) {
-      "Live NVIDIA Nemotron & Object Detection await backend credentials. Use Manual Entry or Demo Sample Mode."
+    val notice = if (!AppConfig.isBackendConfigured && mode != AiOperatingMode.DEMO_SIMULATED) {
+      "Cloud AI Gateway not configured. Use Scan Photo after setup or Manual Add."
     } else null
     _controls.value = _controls.value.copy(detectionStatus = status, providerNotice = notice)
   }
@@ -141,76 +168,262 @@ class ScannerViewModel(
     frameWidth: Int = 1080,
     frameHeight: Int = 1920,
     sampledBytes: ByteArray? = null,
+    fromManualCapture: Boolean = false,
   ) {
     val now = System.currentTimeMillis()
+    latestAverageLuma = averageLuma
+    val validJpeg = sampledBytes?.takeIf { it.size > 128 }
+    if (validJpeg != null) {
+      frameCaptureTimeoutJob?.cancel()
+      latestJpegFrame = Triple(validJpeg, frameWidth.coerceAtLeast(1), frameHeight.coerceAtLeast(1))
+      if (!_controls.value.hasLatestFrame) {
+        _controls.value = _controls.value.copy(hasLatestFrame = true)
+      }
+    }
+
     val lowLight = averageLuma < 45.0
     if (_controls.value.isLowLight != lowLight) {
       _controls.value = _controls.value.copy(isLowLight = lowLight)
     }
-    if (_controls.value.isPaused || aiGateway.currentMode == AiOperatingMode.UNCONFIGURED) return
-    val samplingIntervalMs = capabilityMonitor?.profile?.value?.scannerAnalysisIntervalMs ?: 2_200L
-    if (analysisJob?.isActive == true) return
-    if (now - lastFrameAnalyzedAtMs < samplingIntervalMs) return
+
+    if (!fromManualCapture && (_controls.value.isPaused || aiGateway.currentMode == AiOperatingMode.UNCONFIGURED)) {
+      return
+    }
+    val samplingIntervalMs = maxOf(
+      4_200L,
+      capabilityMonitor?.profile?.value?.scannerAnalysisIntervalMs ?: 2_200L,
+    )
+    if (!fromManualCapture) {
+      if (analysisJob?.isActive == true) return
+      if (now - lastFrameAnalyzedAtMs < samplingIntervalMs) return
+    }
+    if (validJpeg == null && aiGateway.currentMode == AiOperatingMode.CONNECTED) {
+      return
+    }
+
     lastFrameAnalyzedAtMs = now
     frameCounter++
 
+    val payload = validJpeg ?: byteArrayOf(
+      (frameCounter and 0xFF).toByte(),
+      (averageLuma.toInt().coerceIn(0, 255)).toByte(),
+    )
+    launchVisionAnalysis(
+      context = context,
+      imageBytes = payload,
+      widthPx = frameWidth.coerceAtLeast(1),
+      heightPx = frameHeight.coerceAtLeast(1),
+      averageLuma = averageLuma,
+      forceRefresh = fromManualCapture,
+    )
+  }
+
+  fun scanLatestFrameNow(context: Context) {
+    val cached = latestJpegFrame
+    if (cached != null) {
+      frameCaptureTimeoutJob?.cancel()
+      analysisJob?.cancel()
+      launchVisionAnalysis(
+        context = context,
+        imageBytes = cached.first,
+        widthPx = cached.second,
+        heightPx = cached.third,
+        averageLuma = latestAverageLuma,
+        forceRefresh = true,
+      )
+    } else {
+      // Ask preview analyzer for an immediate fresh JPEG capture with safety timeout
+      frameCaptureTimeoutJob?.cancel()
+      _controls.value = _controls.value.copy(
+        captureTrigger = _controls.value.captureTrigger + 1,
+        detectionStatus = ScannerDetectionStatus.AnalyzingFood,
+        providerNotice = "Capturing frame for AI analysis...",
+      )
+      frameCaptureTimeoutJob = viewModelScope.launch {
+        delay(4_500L)
+        if (_controls.value.detectionStatus is ScannerDetectionStatus.AnalyzingFood && latestJpegFrame == null) {
+          _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.ScanningForIngredients,
+            providerNotice = "Camera frame not ready yet — tap Scan Frame again or pick a photo with Scan Photo.",
+          )
+        }
+      }
+    }
+  }
+
+  fun analyzePhotoUri(context: Context, uri: Uri) {
+    frameCaptureTimeoutJob?.cancel()
+    analysisJob?.cancel()
+    analysisJob = viewModelScope.launch(analysisErrorHandler) {
+      _controls.value = _controls.value.copy(
+        detectionStatus = ScannerDetectionStatus.AnalyzingFood,
+        providerNotice = "Compressing & analyzing photo with AI...",
+        needsAiConsentEnable = false,
+      )
+      val compressed = withContext(Dispatchers.IO) {
+        ImageCompressionHelper.compressUriToJpeg(context, uri)
+      }
+      if (compressed == null) {
+        _controls.value = _controls.value.copy(
+          detectionStatus = ScannerDetectionStatus.ScanningForIngredients,
+          providerNotice = "Could not read selected photo. Please try another image.",
+        )
+        return@launch
+      }
+      val (bytes, w, h) = compressed
+      runVisionRecognitionSuspend(
+        context = context,
+        imageBytes = bytes,
+        widthPx = w,
+        heightPx = h,
+        averageLuma = 128.0,
+        forceRefresh = true,
+      )
+    }
+  }
+
+  fun enableCloudAiConsent(context: Context) {
+    viewModelScope.launch {
+      securityAuditRepository?.setConsent(ConsentCategory.AI_PROCESSING, true)
+      securityAuditRepository?.setConsent(ConsentCategory.CAMERA_AND_IMAGE_PROCESSING, true)
+      _controls.value = _controls.value.copy(
+        needsAiConsentEnable = false,
+        providerNotice = "Cloud AI enabled — tap Scan Frame or Scan Photo.",
+      )
+      latestJpegFrame?.let { scanLatestFrameNow(context) }
+    }
+  }
+
+  private fun launchVisionAnalysis(
+    context: Context,
+    imageBytes: ByteArray,
+    widthPx: Int,
+    heightPx: Int,
+    averageLuma: Double,
+    forceRefresh: Boolean,
+  ) {
+    analysisJob = viewModelScope.launch(analysisErrorHandler) {
+      runVisionRecognitionSuspend(
+        context = context,
+        imageBytes = imageBytes,
+        widthPx = widthPx,
+        heightPx = heightPx,
+        averageLuma = averageLuma,
+        forceRefresh = forceRefresh,
+      )
+    }
+  }
+
+  private suspend fun runVisionRecognitionSuspend(
+    context: Context,
+    imageBytes: ByteArray,
+    widthPx: Int,
+    heightPx: Int,
+    averageLuma: Double,
+    forceRefresh: Boolean,
+  ) {
     val online = isNetworkAvailable(context)
     if (!online && aiGateway.currentMode == AiOperatingMode.CONNECTED) {
       _controls.value = _controls.value.copy(
         detectionStatus = ScannerDetectionStatus.OfflineFallback("No network — using manual mode"),
+        providerNotice = "No internet connection. Add ingredients manually or reconnect.",
       )
       return
     }
-
-    val payload = sampledBytes?.takeIf { it.isNotEmpty() } ?: byteArrayOf(
-      (frameCounter and 0xFF).toByte(),
-      (averageLuma.toInt().coerceIn(0, 255)).toByte(),
-    )
-    analysisJob = viewModelScope.launch(analysisErrorHandler) {
-      try {
-        _controls.value = _controls.value.copy(detectionStatus = ScannerDetectionStatus.AnalyzingFood)
-        // Run object tracking separately from Vision recognition
-        aiGateway.detectTrackedObjects(
-          frameWidth = frameWidth.coerceAtLeast(1),
-          frameHeight = frameHeight.coerceAtLeast(1),
-          frameIndex = frameCounter,
+    try {
+      _controls.value = _controls.value.copy(
+        detectionStatus = ScannerDetectionStatus.AnalyzingFood,
+        needsAiConsentEnable = false,
+      )
+      // Run lightweight object tracking separately from Vision recognition
+      aiGateway.detectTrackedObjects(
+        frameWidth = widthPx.coerceAtLeast(1),
+        frameHeight = heightPx.coerceAtLeast(1),
+        frameIndex = frameCounter,
+        averageLuma = averageLuma,
+      )
+      when (
+        val result = aiGateway.recognizeFood(
+          imageBytes = imageBytes,
+          widthPx = widthPx.coerceAtLeast(1),
+          heightPx = heightPx.coerceAtLeast(1),
           averageLuma = averageLuma,
+          isOnline = online,
+          localeCode = "en",
+          forceRefresh = forceRefresh,
         )
-        when (
-          val result = aiGateway.recognizeFood(
-            imageBytes = payload,
-            widthPx = frameWidth.coerceAtLeast(1),
-            heightPx = frameHeight.coerceAtLeast(1),
-            averageLuma = averageLuma,
-            isOnline = online,
-            localeCode = "en",
+      ) {
+        is AiResult.Success -> {
+          val mapped = result.data.items.map { item ->
+            val tier = item.confidenceTier ?: ConfidenceTier.NEEDS_CONFIRMATION
+            val primaryName = item.candidateFoodNames.firstOrNull()?.trim()
+              ?.takeIf { it.isNotBlank() }
+              ?: item.normalizedIdentity.replaceFirstChar { it.uppercase() }
+            val normKey = IngredientIdentityResolver.normalizeKey(
+              item.normalizedIdentity.ifBlank { primaryName },
+            )
+            DetectedIngredient(
+              id = "vision_${normKey}_${item.detectionId}",
+              normalizedKey = normKey,
+              displayName = primaryName,
+              category = item.category,
+              confidence = when (tier) {
+                ConfidenceTier.HIGH -> 0.92f
+                ConfidenceTier.NEEDS_CONFIRMATION -> 0.72f
+                ConfidenceTier.UNCERTAIN -> 0.45f
+              },
+              confidenceTier = tier,
+              possibleMatches = item.candidateFoodNames.distinct(),
+              freshness = FreshnessObservation.UNABLE_TO_ASSESS,
+              source = DetectionSource.CAMERA_VISION,
+              isSelected = tier == ConfidenceTier.HIGH,
+              boundingBoxNormalized = item.boundingBox,
+              packagedFoodInfo = item.packagedFoodInfo,
+            )
+          }
+          if (mapped.isNotEmpty()) {
+            sessionRepository.mergeDetections(mapped)
+          }
+          val highCount = mapped.count { it.isSelected }
+          val notice = when {
+            mapped.isEmpty() ->
+              "No food spotted in this view — point closer or use Scan Photo."
+            highCount == 0 ->
+              "Found ${mapped.size} food(s) — tap chips below to confirm & select • ${result.data.disclaimer}"
+            else ->
+              "Detected ${mapped.size} item(s) • ${result.data.disclaimer}"
+          }
+          _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.ScanningForIngredients,
+            providerNotice = notice,
+            needsAiConsentEnable = false,
           )
-        ) {
-          is AiResult.Success -> {
-            _controls.value = _controls.value.copy(
-              detectionStatus = ScannerDetectionStatus.ScanningForIngredients,
-              providerNotice = result.data.disclaimer,
-            )
-          }
-          is AiResult.Failure -> when (val f = result.failure) {
-            is AiFailure.NotConfigured -> _controls.value = _controls.value.copy(
-              detectionStatus = ScannerDetectionStatus.Idle,
-              providerNotice = f.message,
-            )
-            is AiFailure.NoInternet -> _controls.value = _controls.value.copy(
-              detectionStatus = ScannerDetectionStatus.OfflineFallback(f.message),
-            )
-            else -> _controls.value = _controls.value.copy(
-              detectionStatus = ScannerDetectionStatus.ConnectionIssueRetrying(f.message),
-            )
-          }
         }
-      } catch (cancel: CancellationException) {
-        if (_controls.value.detectionStatus is ScannerDetectionStatus.AnalyzingFood) {
-          _controls.value = _controls.value.copy(detectionStatus = ScannerDetectionStatus.Idle)
+        is AiResult.Failure -> when (val f = result.failure) {
+          is AiFailure.NotConfigured -> _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.Idle,
+            providerNotice = f.message,
+          )
+          is AiFailure.NoInternet -> _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.OfflineFallback(f.message),
+            providerNotice = f.message,
+          )
+          is AiFailure.ProviderUnavailable -> _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.Idle,
+            providerNotice = f.message,
+            needsAiConsentEnable = f.message.contains("Consent", ignoreCase = true),
+          )
+          else -> _controls.value = _controls.value.copy(
+            detectionStatus = ScannerDetectionStatus.ConnectionIssueRetrying(f.message),
+            providerNotice = f.message,
+          )
         }
-        throw cancel
       }
+    } catch (cancel: CancellationException) {
+      if (_controls.value.detectionStatus is ScannerDetectionStatus.AnalyzingFood) {
+        _controls.value = _controls.value.copy(detectionStatus = ScannerDetectionStatus.ScanningForIngredients)
+      }
+      throw cancel
     }
   }
 
@@ -233,12 +446,14 @@ class ScannerViewModel(
   fun togglePause() {
     val nextPaused = !_controls.value.isPaused
     if (nextPaused) {
+      frameCaptureTimeoutJob?.cancel()
       analysisJob?.cancel()
     }
     _controls.value = _controls.value.copy(isPaused = nextPaused)
   }
 
   override fun onCleared() {
+    frameCaptureTimeoutJob?.cancel()
     analysisJob?.cancel()
     super.onCleared()
   }
@@ -315,6 +530,9 @@ class ScannerViewModel(
     val detectionStatus: ScannerDetectionStatus = ScannerDetectionStatus.Idle,
     val providerNotice: String? = null,
     val freshnessBanner: String? = null,
+    val needsAiConsentEnable: Boolean = false,
+    val captureTrigger: Int = 0,
+    val hasLatestFrame: Boolean = false,
   )
 
   class Factory(
@@ -322,9 +540,16 @@ class ScannerViewModel(
     private val foodVisionProvider: FoodVisionProvider,
     private val aiGateway: AiGateway,
     private val capabilityMonitor: DeviceCapabilityMonitor? = null,
+    private val securityAuditRepository: SecurityAuditRepository? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-      ScannerViewModel(sessionRepository, foodVisionProvider, aiGateway, capabilityMonitor) as T
+      ScannerViewModel(
+        sessionRepository = sessionRepository,
+        foodVisionProvider = foodVisionProvider,
+        aiGateway = aiGateway,
+        capabilityMonitor = capabilityMonitor,
+        securityAuditRepository = securityAuditRepository,
+      ) as T
   }
 }

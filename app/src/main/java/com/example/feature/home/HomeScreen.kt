@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,8 +76,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.designsystem.components.EditorialRecipeCard
 import com.example.core.designsystem.components.ZestoryBrandMark
+import com.example.core.designsystem.motion.ZestoryScrollToTopButton
 import com.example.core.designsystem.motion.ZestoryStaggeredEntrance
+import com.example.core.designsystem.motion.zestoryCarouselItemMotion
+import com.example.core.designsystem.motion.zestoryParallaxHeader
 import com.example.core.designsystem.motion.zestoryPressScale
+import com.example.core.designsystem.motion.zestoryScrollItemMotion
 import com.example.core.designsystem.theme.ZestoryForestGreen
 import com.example.core.designsystem.theme.ZestoryForestGreenDeep
 import com.example.core.designsystem.theme.ZestoryForestGreenSoft
@@ -124,12 +129,14 @@ fun HomeScreen(
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val listState = rememberLazyListState()
 
   Box(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 860.dp),
@@ -137,7 +144,7 @@ fun HomeScreen(
       verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
       // 1. Header
-      item {
+      item(key = "home_header") {
         ZestoryStaggeredEntrance(entranceKey = "home_header", index = 0) {
           Row(
             modifier = Modifier
@@ -343,8 +350,12 @@ fun HomeScreen(
       }
 
       // 2. Hero Scan Card
-      item {
-        ZestoryStaggeredEntrance(entranceKey = "home_hero_scan", index = 3) {
+      item(key = "home_hero_scan") {
+        ZestoryStaggeredEntrance(
+          entranceKey = "home_hero_scan",
+          index = 3,
+          modifier = Modifier.zestoryScrollItemMotion(listState, "home_hero_scan"),
+        ) {
           Card(
             modifier = Modifier
               .fillMaxWidth()
@@ -357,12 +368,15 @@ fun HomeScreen(
               Box(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .height(168.dp),
+                  .height(168.dp)
+                  .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)),
               ) {
                 com.example.core.designsystem.components.ZestoryFoodImage(
                   title = "Fresh kitchen ingredients ready to scan",
                   imageRes = R.drawable.img_hero_kitchen,
-                  modifier = Modifier.fillMaxSize(),
+                  modifier = Modifier
+                    .fillMaxSize()
+                    .zestoryParallaxHeader(listState = listState, heroItemIndex = 3, factor = 0.28f, maxShiftPx = 44f),
                 )
                 Box(
                   modifier = Modifier
@@ -457,28 +471,38 @@ fun HomeScreen(
 
       // 3. Configurable Dashboard Widgets (ordered, toggled, resized & persisted per workspace)
       items(state.visibleWidgets, key = { it.widgetType.name }) { widgetCfg ->
-        HomeDashboardWidgetCard(
-          config = widgetCfg,
-          state = state,
-          onToggleCollapse = { viewModel.toggleWidgetCollapsed(widgetCfg.widgetType) },
-          onDismissInsight = { key -> viewModel.dismissInsight(key) },
-          onSnoozeInsight = { key -> viewModel.snoozeInsight(key) },
-          onRateInsight = { key, useful -> viewModel.markInsightHelpful(key, useful) },
-          onOpenRoute = onNavigateRoute,
-          onOpenRecipeDetail = onOpenRecipeDetail,
-          onOpenInventoryWorkspace = onOpenInventoryWorkspace,
-          onOpenAddInventory = onOpenAddInventory,
-          onOpenPlanning = onOpenPlanning,
-          onOpenFoodSafety = onOpenFoodSafety,
-          onOpenHouseholdHub = onOpenHouseholdHub,
-          onOpenDiscover = onOpenDiscoverWithTag,
-          onShowMoreActivity = { viewModel.showMoreActivity() },
-        )
+        Box(
+          modifier = Modifier
+            .animateItem()
+            .zestoryScrollItemMotion(listState, widgetCfg.widgetType.name),
+        ) {
+          HomeDashboardWidgetCard(
+            config = widgetCfg,
+            state = state,
+            onToggleCollapse = { viewModel.toggleWidgetCollapsed(widgetCfg.widgetType) },
+            onDismissInsight = { key -> viewModel.dismissInsight(key) },
+            onSnoozeInsight = { key -> viewModel.snoozeInsight(key) },
+            onRateInsight = { key, useful -> viewModel.markInsightHelpful(key, useful) },
+            onOpenRoute = onNavigateRoute,
+            onOpenRecipeDetail = onOpenRecipeDetail,
+            onOpenInventoryWorkspace = onOpenInventoryWorkspace,
+            onOpenAddInventory = onOpenAddInventory,
+            onOpenPlanning = onOpenPlanning,
+            onOpenFoodSafety = onOpenFoodSafety,
+            onOpenHouseholdHub = onOpenHouseholdHub,
+            onOpenDiscover = onOpenDiscoverWithTag,
+            onShowMoreActivity = { viewModel.showMoreActivity() },
+          )
+        }
       }
 
       // 4. Discover Recipes Categories
-      item {
-        ZestoryStaggeredEntrance(entranceKey = "home_discover_cats", index = 4) {
+      item(key = "home_discover_cats") {
+        ZestoryStaggeredEntrance(
+          entranceKey = "home_discover_cats",
+          index = 4,
+          modifier = Modifier.zestoryScrollItemMotion(listState, "home_discover_cats"),
+        ) {
           Column {
             Text(
               text = "Discover Recipes",
@@ -532,8 +556,9 @@ fun HomeScreen(
       }
 
       // 5. Recommended For You
-      item {
-        Column {
+      item(key = "home_recommended") {
+        val recommendedRowState = rememberLazyListState()
+        Column(modifier = Modifier.zestoryScrollItemMotion(listState, "home_recommended")) {
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -571,12 +596,17 @@ fun HomeScreen(
           }
           Spacer(Modifier.height(8.dp))
           LazyRow(
+            state = recommendedRowState,
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
           ) {
             items(state.recommendedRecipes, key = { it.id }) { recipe ->
               val warnings = state.allergyWarningsByRecipeId[recipe.id].orEmpty()
-              Column(modifier = Modifier.width(248.dp)) {
+              Column(
+                modifier = Modifier
+                  .width(248.dp)
+                  .zestoryCarouselItemMotion(recommendedRowState, recipe.id),
+              ) {
                 EditorialRecipeCard(
                   title = recipe.title,
                   cuisine = recipe.cuisine,
@@ -622,8 +652,9 @@ fun HomeScreen(
 
       // 6. Recently Viewed (hidden completely when empty)
       if (state.recentlyViewedRecipes.isNotEmpty()) {
-        item {
-          Column {
+        item(key = "home_recent") {
+          val recentRowState = rememberLazyListState()
+          Column(modifier = Modifier.zestoryScrollItemMotion(listState, "home_recent")) {
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -649,6 +680,7 @@ fun HomeScreen(
             }
             Spacer(Modifier.height(8.dp))
             LazyRow(
+              state = recentRowState,
               contentPadding = PaddingValues(horizontal = 20.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -664,7 +696,9 @@ fun HomeScreen(
                   onClick = { onOpenRecipeDetail(recipe.id) },
                   onToggleSave = { viewModel.toggleSave(recipe.id, recipe.id in state.savedRecipeIds) },
                   compact = true,
-                  modifier = Modifier.width(196.dp),
+                  modifier = Modifier
+                    .width(196.dp)
+                    .zestoryCarouselItemMotion(recentRowState, "recent_${recipe.id}"),
                   testTag = "home_recent_card_${recipe.id}",
                 )
               }
@@ -673,5 +707,12 @@ fun HomeScreen(
         }
       }
     }
+
+    ZestoryScrollToTopButton(
+      listState = listState,
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = 18.dp, bottom = 18.dp),
+    )
   }
 }

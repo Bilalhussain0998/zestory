@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -61,6 +62,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Cameraswitch
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -70,6 +73,7 @@ import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Science
@@ -217,6 +221,14 @@ fun ScannerScreen(
   var showExitConfirmDialog by remember { mutableStateOf(false) }
   var disambiguationTarget by remember { mutableStateOf<DetectedIngredient?>(null) }
 
+  val photoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      viewModel.analyzePhotoUri(context, uri)
+    }
+  }
+
   val attemptExit = {
     if (state.selectedCount > 0) {
       showExitConfirmDialog = true
@@ -258,15 +270,17 @@ fun ScannerScreen(
           isFlashEnabled = state.isFlashEnabled,
           isPaused = state.isPaused,
           minSampleIntervalMs = performanceProfile.scannerAnalysisIntervalMs,
+          captureTrigger = state.captureTrigger,
           onCameraBound = { hasFlash -> viewModel.onCameraBound(hasFlash) },
           onCameraError = { msg -> viewModel.onCameraUnavailable(msg) },
-          onLumaSampled = { avgLuma, frameW, frameH, sampleBytes ->
+          onLumaSampled = { avgLuma, frameW, frameH, jpegBytes, fromManual ->
             viewModel.onFrameSampled(
               averageLuma = avgLuma,
               context = context,
               frameWidth = frameW,
               frameHeight = frameH,
-              sampledBytes = sampleBytes,
+              sampledBytes = jpegBytes,
+              fromManualCapture = fromManual,
             )
           },
           modifier = Modifier.fillMaxSize(),
@@ -558,34 +572,166 @@ fun ScannerScreen(
 
       if (state.providerNotice != null && !state.isDemoModeActive) {
         Spacer(Modifier.height(8.dp))
-        Surface(shape = RoundedCornerShape(12.dp), color = Color.Black.copy(alpha = 0.65f)) {
-          Text(
-            text = state.providerNotice.orEmpty(),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-          )
+        Surface(shape = RoundedCornerShape(12.dp), color = Color.Black.copy(alpha = 0.68f)) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = state.providerNotice.orEmpty(),
+              style = MaterialTheme.typography.bodySmall,
+              color = Color.White.copy(alpha = 0.92f),
+              modifier = Modifier.weight(1f),
+            )
+            if (state.needsAiConsentEnable) {
+              TextButton(
+                onClick = { viewModel.enableCloudAiConsent(context) },
+                modifier = Modifier.testTag("scanner_enable_ai_button"),
+              ) {
+                Text("Enable AI", color = ZestoryLeafGreen)
+              }
+            }
+          }
         }
       }
     }
 
-    // 4. Compact Expandable Selected Ingredients Tray
+    // 4. Bottom Docked AI Action Strip + Detected Chips (for detections without bounding boxes) + Expandable Tray
     val trayChevronRotation by animateFloatAsState(
       targetValue = if (state.isTrayExpanded) 180f else 0f,
       animationSpec = motion.snappySpring(),
       label = "scannerTrayChevron",
     )
-    Surface(
+    Column(
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .fillMaxWidth()
-        .navigationBarsPadding()
-        .animateContentSize(animationSpec = motion.spatialSpring()),
-      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-      color = MaterialTheme.colorScheme.surface,
-      shadowElevation = 8.dp,
+        .navigationBarsPadding(),
     ) {
-      Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+      // Floating AI-detected chips for vision models that return ingredient identifications without boxes
+      val unboxedDetections = state.detectedIngredients.filter { it.boundingBoxNormalized == null }
+      if (unboxedDetections.isNotEmpty() && !state.isTrayExpanded) {
+        LazyRow(
+          contentPadding = PaddingValues(horizontal = 16.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.padding(bottom = 8.dp).testTag("scanner_unboxed_detections_row"),
+        ) {
+          items(unboxedDetections, key = { "chip_${it.id}" }) { item ->
+            Surface(
+              shape = RoundedCornerShape(50),
+              color = when {
+                item.isSelected -> ZestoryForestGreen.copy(alpha = 0.94f)
+                item.confidenceTier != ConfidenceTier.HIGH -> ZestoryWarningContainer.copy(alpha = 0.96f)
+                else -> Color.Black.copy(alpha = 0.78f)
+              },
+              border = BorderStroke(
+                width = if (item.isSelected) 1.5.dp else 1.dp,
+                color = if (item.isSelected) ZestoryLeafGreen else Color.White.copy(alpha = 0.65f),
+              ),
+              modifier = Modifier
+                .animateItem()
+                .clickable {
+                  if (item.confidenceTier != ConfidenceTier.HIGH && item.possibleMatches.size > 1 && !item.isSelected) {
+                    disambiguationTarget = item
+                  } else {
+                    viewModel.toggleIngredientSelection(item.id)
+                  }
+                }
+                .testTag("scanner_chip_${item.normalizedKey}"),
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+              ) {
+                if (item.isSelected) {
+                  Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = ZestoryLeafGreen,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Spacer(Modifier.width(5.dp))
+                }
+                Text(
+                  text = if (item.confidenceTier == ConfidenceTier.HIGH || item.isSelected) {
+                    item.displayName
+                  } else {
+                    "${item.displayName} • Tap"
+                  },
+                  style = MaterialTheme.typography.labelMedium,
+                  color = if (item.isSelected || item.confidenceTier == ConfidenceTier.HIGH) Color.White else ZestoryCharcoal,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Direct AI Capture & Photo Picker Pills
+      if (!state.isTrayExpanded) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          if (permissionState == CameraPermissionState.GRANTED && cameraConsentEnabled && state.cameraError == null) {
+            Button(
+              onClick = { viewModel.scanLatestFrameNow(context) },
+              enabled = state.detectionStatus !is ScannerDetectionStatus.AnalyzingFood,
+              shape = RoundedCornerShape(50),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = ZestoryForestGreen.copy(alpha = 0.94f),
+                contentColor = Color.White,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .height(44.dp)
+                .testTag("scanner_capture_button"),
+            ) {
+              Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = if (state.detectionStatus is ScannerDetectionStatus.AnalyzingFood) "Scanning AI..." else "Scan Frame",
+                maxLines = 1,
+              )
+            }
+          }
+          OutlinedButton(
+            onClick = {
+              photoPickerLauncher.launch(
+                androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            enabled = state.detectionStatus !is ScannerDetectionStatus.AnalyzingFood,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+              containerColor = Color.Black.copy(alpha = 0.65f),
+              contentColor = Color.White,
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .height(44.dp)
+              .testTag("scanner_pick_photo_button"),
+          ) {
+            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp), tint = ZestoryLeafGreen)
+            Spacer(Modifier.width(6.dp))
+            Text("Scan Photo", maxLines = 1)
+          }
+        }
+      }
+
+      Surface(
+        modifier = Modifier
+          .fillMaxWidth()
+          .animateContentSize(animationSpec = motion.spatialSpring()),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+      ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
         // Tray Header (tap to expand/collapse)
         Row(
           modifier = Modifier
@@ -810,6 +956,7 @@ fun ScannerScreen(
             )
           }
         }
+      }
       }
     }
   }
@@ -1112,9 +1259,10 @@ private fun CameraXPreviewSurface(
   isFlashEnabled: Boolean,
   isPaused: Boolean,
   minSampleIntervalMs: Long,
+  captureTrigger: Int,
   onCameraBound: (Boolean) -> Unit,
   onCameraError: (String) -> Unit,
-  onLumaSampled: (Double, Int, Int, ByteArray) -> Unit,
+  onLumaSampled: (Double, Int, Int, ByteArray, Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -1123,6 +1271,10 @@ private fun CameraXPreviewSurface(
   val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
   var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
   var isDisposed by remember { mutableStateOf(false) }
+  val latestCaptureTrigger = remember { java.util.concurrent.atomic.AtomicInteger(captureTrigger) }
+  LaunchedEffect(captureTrigger) {
+    latestCaptureTrigger.set(captureTrigger)
+  }
 
   DisposableEffect(lifecycleOwner) {
     isDisposed = false
@@ -1169,39 +1321,45 @@ private fun CameraXPreviewSurface(
           .build()
 
         var lastSampleTimeMs = 0L
-        if (!isPaused && !analysisExecutor.isShutdown) {
+        var handledTrigger = latestCaptureTrigger.get()
+        if (!analysisExecutor.isShutdown) {
           runCatching {
             imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
               try {
+                val requestedTrigger = latestCaptureTrigger.get()
+                val manualRequested = requestedTrigger != handledTrigger
                 val now = System.currentTimeMillis()
-                if (now - lastSampleTimeMs < minSampleIntervalMs) return@setAnalyzer
+                val effectiveInterval = maxOf(4_200L, minSampleIntervalMs)
+                if (!manualRequested && (isPaused || now - lastSampleTimeMs < effectiveInterval)) {
+                  return@setAnalyzer
+                }
                 val buffer = imageProxy.planes.firstOrNull()?.buffer
+                var avgLuma = 110.0
                 if (buffer != null) {
-                  val sampleStep = 32
+                  val dup = buffer.duplicate()
+                  val sampleStep = 64
                   var sum = 0L
                   var count = 0
                   var i = 0
-                  val limit = buffer.remaining()
-                  val digestSamples = ByteArray(32)
-                  var sampleIdx = 0
+                  val limit = dup.remaining()
                   while (i < limit) {
-                    val value = buffer.get(i).toInt() and 0xFF
-                    sum += value
-                    if (sampleIdx < digestSamples.size && count % 8 == 0) {
-                      digestSamples[sampleIdx++] = value.toByte()
-                    }
+                    sum += (dup.get(i).toInt() and 0xFF)
                     count++
                     i += sampleStep
                   }
-                  if (count > 0) {
-                    lastSampleTimeMs = now
-                    onLumaSampled(
-                      sum.toDouble() / count,
-                      imageProxy.width,
-                      imageProxy.height,
-                      digestSamples,
-                    )
-                  }
+                  if (count > 0) avgLuma = sum.toDouble() / count
+                }
+                val encoded = com.example.core.common.ImageCompressionHelper.compressImageProxyToJpeg(imageProxy)
+                if (encoded != null) {
+                  lastSampleTimeMs = now
+                  handledTrigger = requestedTrigger
+                  onLumaSampled(
+                    avgLuma,
+                    encoded.second,
+                    encoded.third,
+                    encoded.first,
+                    manualRequested,
+                  )
                 }
               } finally {
                 imageProxy.close()

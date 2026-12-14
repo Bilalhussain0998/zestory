@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -87,6 +88,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.designsystem.components.EditorialRecipeCard
 import com.example.core.designsystem.motion.LocalZestoryMotionConfig
 import com.example.core.designsystem.motion.ZestoryCollapsibleSection
+import com.example.core.designsystem.motion.ZestoryScrollToTopButton
+import com.example.core.designsystem.motion.zestoryScrollItemMotion
 import com.example.core.designsystem.theme.ZestoryForestGreen
 import com.example.core.designsystem.theme.ZestoryForestGreenSoft
 import com.example.core.designsystem.theme.ZestoryLeafGreenContainer
@@ -146,8 +149,10 @@ fun SavedScreen(
     containerColor = MaterialTheme.colorScheme.background,
     snackbarHost = { SnackbarHost(snackbarHostState) },
   ) { _ ->
+    val listState = rememberLazyListState()
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       LazyColumn(
+        state = listState,
         modifier = Modifier
           .fillMaxSize()
           .widthIn(max = 760.dp),
@@ -385,7 +390,8 @@ fun SavedScreen(
                 modifier = Modifier
                   .fillMaxWidth()
                   .padding(horizontal = 20.dp)
-                  .animateItem(),
+                  .animateItem()
+                  .zestoryScrollItemMotion(listState, recipe.id),
               ) {
                 EditorialRecipeCard(
                   title = recipe.title,
@@ -750,7 +756,9 @@ fun SavedScreen(
                   onMoveDown = { viewModel.moveShoppingItemOrder(item.id, moveUp = false) },
                   onToggleUnavailable = { viewModel.toggleShoppingItemUnavailable(item) },
                   onDelete = { viewModel.deleteShoppingItem(item.id) },
-                  modifier = Modifier.animateItem(),
+                  modifier = Modifier
+                    .animateItem()
+                    .zestoryScrollItemMotion(listState, item.id),
                 )
               }
             }
@@ -758,6 +766,13 @@ fun SavedScreen(
           }
         }
       }
+
+      ZestoryScrollToTopButton(
+        listState = listState,
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .padding(end = 18.dp, bottom = 18.dp),
+      )
     }
   }
 

@@ -5,6 +5,7 @@ import androidx.annotation.Keep
 import com.example.R
 import com.example.core.model.InventoryItem
 import com.example.core.model.Recipe
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -89,21 +90,30 @@ sealed interface FirestoreStreamState<out T> {
 
 class FirestoreKitchenRepository(
   private val appContext: Context,
-  private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+  private val injectedAuth: FirebaseAuth? = null,
 ) {
+  private val auth: FirebaseAuth? by lazy {
+    injectedAuth ?: runCatching {
+      if (FirebaseApp.getApps(appContext).isEmpty()) {
+        FirebaseApp.initializeApp(appContext)
+      }
+      FirebaseAuth.getInstance()
+    }.getOrNull()
+  }
+
   private val db: FirebaseFirestore by lazy {
     val dbId = appContext.getString(R.string.firestore_database_id).trim()
     FirebaseFirestore.getInstance(dbId)
   }
 
   private fun requireUserId(): String =
-    auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+    auth?.currentUser?.uid?.takeIf { it.isNotBlank() }
       ?: throw IllegalStateException("Google Sign-In required before accessing cloud Firestore.")
 
   fun observeRecipes(uid: String): Flow<FirestoreStreamState<List<SyncedCloudRecipeSummary>>> {
     val path = "users/$uid/recipes"
     return callbackFlow {
-      if (auth.currentUser?.uid != uid) {
+      if (auth?.currentUser?.uid != uid) {
         close()
         return@callbackFlow
       }
@@ -143,7 +153,7 @@ class FirestoreKitchenRepository(
   fun observePantry(uid: String): Flow<FirestoreStreamState<List<SyncedPantrySummary>>> {
     val path = "users/$uid/pantry"
     return callbackFlow {
-      if (auth.currentUser?.uid != uid) {
+      if (auth?.currentUser?.uid != uid) {
         close()
         return@callbackFlow
       }
@@ -182,7 +192,7 @@ class FirestoreKitchenRepository(
   fun observeUserProfile(uid: String): Flow<FirestoreStreamState<UserProfileFirestoreDto?>> {
     val path = "users/$uid"
     return callbackFlow {
-      if (auth.currentUser?.uid != uid) {
+      if (auth?.currentUser?.uid != uid) {
         close()
         return@callbackFlow
       }

@@ -581,6 +581,7 @@ private fun ZestoryMainShell(container: ZestoryAppContainer) {
                 container.foodVisionProvider,
                 container.aiGateway,
                 container.deviceCapabilityMonitor,
+                container.securityAuditRepository,
               ),
             )
             ScannerScreen(
@@ -670,6 +671,10 @@ private fun ZestoryMainShell(container: ZestoryAppContainer) {
               isGoogleSignedIn = dataMgmtState.isGoogleSignedIn,
               googleEmail = dataMgmtState.googleEmail,
               onContinueWithGoogle = { dataManagementViewModel.continueWithGoogle(hostContext) },
+              isAuthBusy = dataMgmtState.isBusy,
+              authStatusMessage = dataMgmtState.statusBannerMessage,
+              onDismissAuthStatus = { dataManagementViewModel.clearBanner() },
+              onSyncCloudNow = { dataManagementViewModel.syncKitchenToFirestore() },
             )
           }
 

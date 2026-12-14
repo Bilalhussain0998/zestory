@@ -223,18 +223,19 @@ class VisionFrameProcessor(
     averageLuma: Double,
     isOnline: Boolean,
     nowMs: Long = System.currentTimeMillis(),
+    forceBypassThrottle: Boolean = false,
   ): PreparedVisionFrame {
     if (!isOnline) {
       return PreparedVisionFrame.Skipped("Offline — network unavailable for remote vision call.")
     }
-    if (nowMs - lastProcessedMs < config.minIntervalMs) {
+    if (!forceBypassThrottle && nowMs - lastProcessedMs < config.minIntervalMs) {
       return PreparedVisionFrame.Skipped("Frame throttled by sampling interval.")
     }
     if (bytes.isEmpty() || widthPx <= 0 || heightPx <= 0) {
       return PreparedVisionFrame.Skipped("Empty or invalid camera frame.")
     }
     val digest = sha256Short(bytes)
-    if (digest == lastFrameDigest) {
+    if (!forceBypassThrottle && digest == lastFrameDigest) {
       return PreparedVisionFrame.Skipped("Duplicate unchanged frame skipped.")
     }
     lastProcessedMs = nowMs

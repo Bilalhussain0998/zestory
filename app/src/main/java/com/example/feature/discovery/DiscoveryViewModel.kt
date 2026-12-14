@@ -241,10 +241,16 @@ class DiscoveryViewModel(
       }
     }.map { it.displayName }.distinct()
 
-    val scannerKeys = selected.map { IngredientIdentityResolver.normalizeKey(it.displayName) }.toSet()
-    val invKeys = activeInv.map { IngredientIdentityResolver.normalizeKey(it.canonicalKey) }.toSet()
+    val scannerKeys = selected.flatMap {
+      LocalRecipeSearchEngine.expandTermWithSynonyms(it.normalizedKey.ifBlank { it.displayName }) +
+        LocalRecipeSearchEngine.expandTermWithSynonyms(it.displayName)
+    }.toSet()
+    val invKeys = activeInv.flatMap {
+      LocalRecipeSearchEngine.expandTermWithSynonyms(it.canonicalKey.ifBlank { it.displayName }) +
+        LocalRecipeSearchEngine.expandTermWithSynonyms(it.displayName)
+    }.toSet()
     val ownedKeys = scannerKeys + invKeys
-    val urgentKeys = expiringNames.map { IngredientIdentityResolver.normalizeKey(it) }.toSet()
+    val urgentKeys = expiringNames.flatMap { LocalRecipeSearchEngine.expandTermWithSynonyms(it) }.toSet()
 
     val baseMatched = recipeRepository.matchAndFilterRecipes(
       availableIngredients = ingredients,
@@ -520,28 +526,36 @@ class DiscoveryViewModel(
     viewModelScope.launch {
       _isAnalyzingVisual.value = true
       val prefs = userPreferencesRepository.preferences.first()
-      val bytes = if (imageUri != null) {
-        runCatching { context.contentResolver.openInputStream(imageUri)?.use { it.readBytes() } }.getOrNull()
+      val compressed = if (imageUri != null) {
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+          com.example.core.common.ImageCompressionHelper.compressUriToJpeg(context, imageUri)
+        }
       } else null
 
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+      val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+      val online = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
       val visionLabels = mutableListOf<String>()
-      var providerMsg = "Offline visible cue selector — no cloud vision provider connected"
-      if (bytes != null) {
+      var providerMsg = "Offline visible cue selector — pick a photo online to identify ingredients with AI"
+      if (compressed != null) {
+        val (bytes, w, h) = compressed
         when (
           val res = aiGateway.recognizeFood(
             imageBytes = bytes,
-            widthPx = 640,
-            heightPx = 480,
+            widthPx = w,
+            heightPx = h,
             averageLuma = 128.0,
-            isOnline = false,
+            isOnline = online,
             localeCode = prefs.languagePreferences.languageCode,
+            forceRefresh = true,
           )
         ) {
           is AiResult.Success -> {
             res.data.items.forEach { item ->
               visionLabels.add(item.candidateFoodNames.firstOrNull() ?: item.normalizedIdentity)
             }
-            providerMsg = "Vision provider (${res.provenance.name})"
+            providerMsg = res.data.disclaimer
           }
           is AiResult.Failure -> {
             providerMsg = res.failure.message

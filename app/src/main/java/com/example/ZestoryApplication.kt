@@ -97,7 +97,7 @@ class ZestoryAppContainer(application: Application) {
 
   @Volatile
   private var latestGovernancePrefs: com.example.core.model.DataGovernancePreferences =
-    com.example.core.model.DataGovernancePreferences()
+    com.example.core.model.DataGovernancePreferences(aiCloudProcessingConsent = true)
 
   private val currentAccessTokenProvider: () -> String? = {
     runCatching {

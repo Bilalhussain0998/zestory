@@ -30,6 +30,19 @@ object AiResponseParser {
     Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
   )
 
+  private fun cleanJsonPayload(rawJson: String): String {
+    val noThink = rawJson.replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), "").trim()
+    val fenceMatch = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(noThink)
+    val unwrapped = fenceMatch?.groupValues?.getOrNull(1)?.trim() ?: noThink
+    val firstObj = unwrapped.indexOf('{')
+    val lastObj = unwrapped.lastIndexOf('}')
+    return if (firstObj >= 0 && lastObj > firstObj) {
+      unwrapped.substring(firstObj, lastObj + 1)
+    } else {
+      unwrapped
+    }
+  }
+
   fun parseGeneratedRecipeJson(
     rawJson: String,
     allergies: Set<AllergyOption>,
@@ -39,7 +52,7 @@ object AiResponseParser {
     if (rawJson.isBlank()) {
       return AiResult.Failure(AiFailure.InvalidResponse("AI provider returned an empty response."))
     }
-    val parsedMap = runCatching { mapAdapter.fromJson(rawJson.trim()) }.getOrNull()
+    val parsedMap = runCatching { mapAdapter.fromJson(cleanJsonPayload(rawJson)) }.getOrNull()
       ?: return AiResult.Failure(
         AiFailure.InvalidResponse(
           message = "Unable to parse AI recipe JSON payload (malformed or truncated output).",
@@ -191,25 +204,40 @@ object AiResponseParser {
     if (rawJson.isBlank()) {
       return AiResult.Failure(AiFailure.InvalidResponse("Empty vision response."))
     }
-    val map = runCatching { mapAdapter.fromJson(rawJson.trim()) }.getOrNull()
+    val map = runCatching { mapAdapter.fromJson(cleanJsonPayload(rawJson)) }.getOrNull()
       ?: return AiResult.Failure(AiFailure.InvalidResponse("Malformed vision JSON payload."))
 
-    val rawDetections = map["detections"] as? List<*>
+    val rawDetections = listOf("detections", "ingredients", "items", "foods", "detectedIngredients")
+      .firstNotNullOfOrNull { key -> map[key] as? List<*> }
       ?: return AiResult.Failure(AiFailure.InvalidResponse("Missing detections array in vision response."))
 
     val candidates = rawDetections.mapIndexedNotNull { idx, entry ->
       val m = entry as? Map<*, *> ?: return@mapIndexedNotNull null
-      val names = (m["candidateFoodNames"] as? List<*>)?.mapNotNull { it as? String }?.filter { it.isNotBlank() }
+      val directNames = (m["candidateFoodNames"] as? List<*>)
+        ?.mapNotNull { it as? String }
+        ?.map { it.trim() }
+        ?.filter { it.isNotBlank() }
         ?: emptyList()
+      val names = directNames.ifEmpty {
+        val fallback = listOf("name", "foodName", "ingredient", "label", "item", "displayName", "title", "candidateName")
+          .firstNotNullOfOrNull { key -> (m[key] as? String)?.trim()?.takeIf { it.isNotBlank() } }
+        if (fallback != null) listOf(fallback) else emptyList()
+      }
       if (names.isEmpty()) return@mapIndexedNotNull null
       val normalized = (m["normalizedIdentity"] as? String)?.trim()?.takeIf { it.isNotBlank() }
         ?: IngredientIntelligenceEngine.canonicalKey(names.first())
       val confString = (m["confidenceClassification"] as? String)?.uppercase()
+      val numericConfidence = (m["confidence"] as? Number)?.toFloat()
       val tier = when (confString) {
         "HIGH" -> ConfidenceTier.HIGH
         "NEEDS_CONFIRMATION" -> ConfidenceTier.NEEDS_CONFIRMATION
         "UNCERTAIN" -> ConfidenceTier.UNCERTAIN
-        else -> null // Do not fabricate confidence when provider omitted it
+        else -> when {
+          numericConfidence == null -> null // Do not fabricate confidence when provider omitted it
+          numericConfidence >= 0.78f -> ConfidenceTier.HIGH
+          numericConfidence >= 0.50f -> ConfidenceTier.NEEDS_CONFIRMATION
+          else -> ConfidenceTier.UNCERTAIN
+        }
       }
       VisionCandidateItem(
         detectionId = (m["detectionId"] as? String)?.takeIf { it.isNotBlank() } ?: "det_$idx",
@@ -217,7 +245,7 @@ object AiResponseParser {
         normalizedIdentity = normalized,
         category = IngredientIdentityResolver.inferCategory(normalized),
         confidenceTier = tier,
-        boundingBox = null, // Nemotron never supplies assumed bounding boxes
+        boundingBox = null, // OpenRouter vision never supplies assumed bounding boxes
         detectionSource = DetectionSource.CAMERA_VISION,
         recognitionExplanation = (m["explanation"] as? String).orEmpty(),
         confirmationRequired = (m["confirmationRequired"] as? Boolean) ?: (tier != ConfidenceTier.HIGH),

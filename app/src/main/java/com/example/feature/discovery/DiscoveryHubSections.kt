@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.components.EditorialRecipeCard
+import com.example.core.designsystem.motion.zestoryCarouselItemMotion
 import com.example.core.designsystem.theme.ZestoryForestGreen
 import com.example.core.designsystem.theme.ZestoryForestGreenDeep
 import com.example.core.designsystem.theme.ZestoryForestGreenSoft
@@ -352,7 +354,9 @@ fun TrendingAndEmergingSection(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 20.dp),
     )
+    val rowState = rememberLazyListState()
     LazyRow(
+      state = rowState,
       contentPadding = PaddingValues(horizontal = 20.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -368,7 +372,9 @@ fun TrendingAndEmergingSection(
           onClick = { onOpenRecipeDetail(entry.matchResult.recipe.id) },
           onToggleSave = { onToggleSave(entry.matchResult.recipe.id, entry.matchResult.recipe.id in savedIds) },
           compact = true,
-          modifier = Modifier.width(210.dp),
+          modifier = Modifier
+            .width(210.dp)
+            .zestoryCarouselItemMotion(rowState, "trend_${entry.matchResult.recipe.id}"),
           testTag = "discover_trending_card_${entry.matchResult.recipe.id}",
         )
       }
@@ -384,6 +390,7 @@ fun CuratedCollectionStrip(
   onToggleSave: (String, Boolean) -> Unit,
 ) {
   if (collection.recipes.isEmpty()) return
+  val rowState = rememberLazyListState()
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Column(modifier = Modifier.padding(horizontal = 20.dp)) {
       Text(collection.title, style = MaterialTheme.typography.titleLarge)
@@ -394,6 +401,7 @@ fun CuratedCollectionStrip(
       )
     }
     LazyRow(
+      state = rowState,
       contentPadding = PaddingValues(horizontal = 20.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -409,7 +417,9 @@ fun CuratedCollectionStrip(
           onClick = { onOpenRecipeDetail(match.recipe.id) },
           onToggleSave = { onToggleSave(match.recipe.id, match.recipe.id in savedIds) },
           compact = true,
-          modifier = Modifier.width(204.dp),
+          modifier = Modifier
+            .width(204.dp)
+            .zestoryCarouselItemMotion(rowState, "${collection.id}_${match.recipe.id}"),
           testTag = "discover_${collection.id}_${match.recipe.id}",
         )
       }
@@ -425,6 +435,7 @@ fun RecentlyExploredStrip(
   onToggleSave: (String, Boolean) -> Unit,
 ) {
   if (recipes.isEmpty()) return
+  val rowState = rememberLazyListState()
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(
       text = "Recently Explored",
@@ -432,6 +443,7 @@ fun RecentlyExploredStrip(
       modifier = Modifier.padding(horizontal = 20.dp),
     )
     LazyRow(
+      state = rowState,
       contentPadding = PaddingValues(horizontal = 20.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -447,7 +459,9 @@ fun RecentlyExploredStrip(
           onClick = { onOpenRecipeDetail(recipe.id) },
           onToggleSave = { onToggleSave(recipe.id, recipe.id in savedIds) },
           compact = true,
-          modifier = Modifier.width(196.dp),
+          modifier = Modifier
+            .width(196.dp)
+            .zestoryCarouselItemMotion(rowState, "recent_${recipe.id}"),
           testTag = "discover_recent_card_${recipe.id}",
         )
       }

@@ -57,18 +57,33 @@ export function validateRecipeSafety(
 }
 
 export function extractJsonObjectFromText(rawText: string): Record<string, unknown> {
-  const cleaned = rawText.trim();
-  try {
-    return JSON.parse(cleaned) as Record<string, unknown>;
-  } catch {
-    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenceMatch?.[1]) {
-      return JSON.parse(fenceMatch[1].trim()) as Record<string, unknown>;
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const coerceParsed = (value: unknown): Record<string, unknown> => {
+    if (Array.isArray(value)) {
+      return { detections: value };
     }
-    const first = cleaned.indexOf('{');
-    const last = cleaned.lastIndexOf('}');
-    if (first >= 0 && last > first) {
-      return JSON.parse(cleaned.slice(first, last + 1)) as Record<string, unknown>;
+    if (value && typeof value === 'object') {
+      return value as Record<string, unknown>;
+    }
+    throw new Error('Model returned non-object JSON output');
+  };
+
+  try {
+    return coerceParsed(JSON.parse(withoutThink));
+  } catch {
+    const fenceMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenceMatch?.[1]) {
+      return coerceParsed(JSON.parse(fenceMatch[1].trim()));
+    }
+    const firstObj = withoutThink.indexOf('{');
+    const lastObj = withoutThink.lastIndexOf('}');
+    const firstArr = withoutThink.indexOf('[');
+    const lastArr = withoutThink.lastIndexOf(']');
+    if (firstArr >= 0 && (firstObj < 0 || firstArr < firstObj) && lastArr > firstArr) {
+      return coerceParsed(JSON.parse(withoutThink.slice(firstArr, lastArr + 1)));
+    }
+    if (firstObj >= 0 && lastObj > firstObj) {
+      return coerceParsed(JSON.parse(withoutThink.slice(firstObj, lastObj + 1)));
     }
     throw new Error('Model returned non-JSON output');
   }
@@ -93,16 +108,71 @@ export function normalizeAndValidateRecipeJson(raw: Record<string, unknown>): Re
 }
 
 export function normalizeAndValidateVisionJson(raw: Record<string, unknown>): Record<string, unknown> {
-  const detections = Array.isArray(raw.detections) ? raw.detections : null;
+  const detections = [raw.detections, raw.ingredients, raw.items, raw.foods, raw.detectedIngredients].find((v) =>
+    Array.isArray(v),
+  ) as unknown[] | undefined;
   if (!detections) {
     throw new Error('Vision output missing detections array');
   }
   const sanitized = detections
     .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
-    .map((d) => {
+    .map((d, idx) => {
       const copy = { ...d };
       delete copy.boundingBox;
-      return copy;
+
+      let candidateFoodNames = Array.isArray(copy.candidateFoodNames)
+        ? copy.candidateFoodNames.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+        : [];
+      if (candidateFoodNames.length === 0) {
+        const fallbackName = [
+          copy.name,
+          copy.foodName,
+          copy.ingredient,
+          copy.label,
+          copy.item,
+          copy.displayName,
+          copy.title,
+        ].find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+        if (fallbackName) {
+          candidateFoodNames = [fallbackName.trim()];
+        }
+      }
+
+      const primary = candidateFoodNames[0] ?? '';
+      const normalizedIdentity =
+        typeof copy.normalizedIdentity === 'string' && copy.normalizedIdentity.trim()
+          ? copy.normalizedIdentity.trim().toLowerCase()
+          : primary.toLowerCase();
+
+      const rawTier = typeof copy.confidenceClassification === 'string'
+        ? copy.confidenceClassification.toUpperCase()
+        : '';
+      const numericConfidence = typeof copy.confidence === 'number' ? copy.confidence : null;
+      const confidenceClassification =
+        rawTier === 'HIGH' || rawTier === 'NEEDS_CONFIRMATION' || rawTier === 'UNCERTAIN'
+          ? rawTier
+          : numericConfidence !== null
+            ? numericConfidence >= 0.78
+              ? 'HIGH'
+              : numericConfidence >= 0.5
+                ? 'NEEDS_CONFIRMATION'
+                : 'UNCERTAIN'
+            : 'NEEDS_CONFIRMATION';
+
+      return {
+        ...copy,
+        detectionId:
+          typeof copy.detectionId === 'string' && copy.detectionId.trim()
+            ? copy.detectionId.trim()
+            : `det_${idx + 1}`,
+        candidateFoodNames,
+        normalizedIdentity,
+        confidenceClassification,
+        confirmationRequired:
+          typeof copy.confirmationRequired === 'boolean'
+            ? copy.confirmationRequired
+            : confidenceClassification !== 'HIGH',
+      };
     })
     .filter((d) => Array.isArray(d.candidateFoodNames) && d.candidateFoodNames.length > 0);
 

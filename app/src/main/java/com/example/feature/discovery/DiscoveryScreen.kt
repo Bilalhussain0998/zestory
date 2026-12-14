@@ -83,8 +83,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.designsystem.components.EditorialRecipeCard
 import com.example.core.designsystem.motion.LocalZestoryMotionConfig
 import com.example.core.designsystem.motion.ZestoryCollapsibleSection
+import com.example.core.designsystem.motion.ZestoryScrollToTopButton
 import com.example.core.designsystem.motion.ZestoryStaggeredEntrance
+import com.example.core.designsystem.motion.zestoryCarouselItemMotion
 import com.example.core.designsystem.motion.zestoryPressScale
+import com.example.core.designsystem.motion.zestoryScrollItemMotion
 import com.example.core.designsystem.theme.ZestoryForestGreen
 import com.example.core.designsystem.theme.ZestoryForestGreenDeep
 import com.example.core.designsystem.theme.ZestoryForestGreenSoft
@@ -615,18 +618,20 @@ fun DiscoveryScreen(
         }
       } else {
         // Ingredient-Based Discovery Entry CTA
-        item {
+        item(key = "discover_ingredient_entry") {
           IngredientDiscoveryEntryCard(
             inventoryCount = state.inventoryIngredientNames.size,
             expiringNames = state.expiringIngredientNames,
             onOpenIngredientDiscovery = onOpenIngredientDiscovery,
-            modifier = Modifier.padding(horizontal = 20.dp),
+            modifier = Modifier
+              .padding(horizontal = 20.dp)
+              .zestoryScrollItemMotion(listState, "discover_ingredient_entry"),
           )
         }
 
         // 1. Featured Best Ingredient Match
         state.featuredMatch?.let { featured ->
-          item {
+          item(key = "discover_featured") {
             FeaturedMatchCard(
               match = featured,
               hasActiveIngredients = state.selectedIngredients.isNotEmpty(),
@@ -636,20 +641,24 @@ fun DiscoveryScreen(
               onFeedback = { sentiment -> viewModel.setRecommendationFeedback(featured.recipe.id, sentiment) },
               onOpenFeedbackSheet = { feedbackTargetRecipe = featured.recipe },
               onViewRecipe = { onOpenRecipeDetail(featured.recipe.id) },
-              modifier = Modifier.padding(horizontal = 20.dp),
+              modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .zestoryScrollItemMotion(listState, "discover_featured"),
             )
           }
         }
 
         // 2. Trending & Unexplored Picks (Honest local provenance)
         if (state.trendingEntries.isNotEmpty()) {
-          item {
-            TrendingAndEmergingSection(
-              entries = state.trendingEntries,
-              savedIds = state.savedRecipeIds,
-              onOpenRecipeDetail = onOpenRecipeDetail,
-              onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
-            )
+          item(key = "discover_trending") {
+            Box(modifier = Modifier.zestoryScrollItemMotion(listState, "discover_trending")) {
+              TrendingAndEmergingSection(
+                entries = state.trendingEntries,
+                savedIds = state.savedRecipeIds,
+                onOpenRecipeDetail = onOpenRecipeDetail,
+                onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
+              )
+            }
           }
         }
 
@@ -676,8 +685,12 @@ fun DiscoveryScreen(
         }
 
         // 4. Two-column Recommended Recipe Grid
-        item {
-          Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+        item(key = "discover_recommended_grid") {
+          Column(
+            modifier = Modifier
+              .padding(horizontal = 20.dp)
+              .zestoryScrollItemMotion(listState, "discover_recommended_grid"),
+          ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -739,12 +752,18 @@ fun DiscoveryScreen(
 
         // 5. Curated Discover Collections (Seasonal, Weeknight, Beginner, Healthy, No-Oven, Regional)
         items(state.curatedCollections, key = { it.id }) { collection ->
-          CuratedCollectionStrip(
-            collection = collection,
-            savedIds = state.savedRecipeIds,
-            onOpenRecipeDetail = onOpenRecipeDetail,
-            onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
-          )
+          Box(
+            modifier = Modifier
+              .animateItem()
+              .zestoryScrollItemMotion(listState, collection.id),
+          ) {
+            CuratedCollectionStrip(
+              collection = collection,
+              savedIds = state.savedRecipeIds,
+              onOpenRecipeDetail = onOpenRecipeDetail,
+              onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
+            )
+          }
         }
 
         // Native Ad Placement 2: Between Curated Recipe Browsing and Recently Explored (zero height when failed/disabled)
@@ -762,19 +781,25 @@ fun DiscoveryScreen(
 
         // 6. Recently Explored
         if (state.recentlyViewedRecipes.isNotEmpty()) {
-          item {
-            RecentlyExploredStrip(
-              recipes = state.recentlyViewedRecipes,
-              savedIds = state.savedRecipeIds,
-              onOpenRecipeDetail = onOpenRecipeDetail,
-              onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
-            )
+          item(key = "discover_recent_explored") {
+            Box(modifier = Modifier.zestoryScrollItemMotion(listState, "discover_recent_explored")) {
+              RecentlyExploredStrip(
+                recipes = state.recentlyViewedRecipes,
+                savedIds = state.savedRecipeIds,
+                onOpenRecipeDetail = onOpenRecipeDetail,
+                onToggleSave = { id, saved -> viewModel.toggleSave(id, saved) },
+              )
+            }
           }
         }
 
         // 7. More to Explore — Quick & Fresh
-        item {
-          Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item(key = "discover_quick_fresh") {
+          val quickExploreRowState = rememberLazyListState()
+          Column(
+            modifier = Modifier.zestoryScrollItemMotion(listState, "discover_quick_fresh"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
             Text(
               text = "More to Explore — Quick & Fresh",
               style = MaterialTheme.typography.titleLarge,
@@ -782,6 +807,7 @@ fun DiscoveryScreen(
               modifier = Modifier.padding(horizontal = 20.dp).semantics { heading() },
             )
             LazyRow(
+              state = quickExploreRowState,
               contentPadding = PaddingValues(horizontal = 20.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -797,7 +823,9 @@ fun DiscoveryScreen(
                   onClick = { onOpenRecipeDetail(match.recipe.id) },
                   onToggleSave = { viewModel.toggleSave(match.recipe.id, match.recipe.id in state.savedRecipeIds) },
                   compact = true,
-                  modifier = Modifier.width(204.dp),
+                  modifier = Modifier
+                    .width(204.dp)
+                    .zestoryCarouselItemMotion(quickExploreRowState, "quick_${match.recipe.id}"),
                   testTag = "discover_explore_card_${match.recipe.id}",
                 )
               }
@@ -806,6 +834,13 @@ fun DiscoveryScreen(
         }
       }
     }
+
+    ZestoryScrollToTopButton(
+      listState = listState,
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = 18.dp, bottom = 18.dp),
+    )
   }
 
   if (showAiStudio) {

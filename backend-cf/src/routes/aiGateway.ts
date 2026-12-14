@@ -1,4 +1,4 @@
-import { HttpApiError, jsonResponse, readJsonBody, requireAuth } from '../router.ts';
+import { HttpApiError, jsonResponse, optionalAuth, readJsonBody, requireAuth } from '../router.ts';
 import {
   extractJsonObjectFromText,
   normalizeAndValidateRecipeJson,
@@ -8,25 +8,41 @@ import {
 import type { RequestMeta, WorkerEnv } from '../types.ts';
 
 const DEFAULT_VISION_RACE_MODELS = [
-  'nvidia/nemotron-nano-12b-v2-vl:free',
-  'google/gemini-2.0-flash-exp:free',
-  'google/gemma-3-27b-it:free',
-  'qwen/qwen2.5-vl-32b-instruct:free',
-  'meta-llama/llama-3.2-11b-vision-instruct:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-4-31b-it:free',
+  'meta/muse-ember-1.1:free',
+  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
 ];
 
 const DEFAULT_RECIPE_RACE_MODELS = [
-  'baidu/ernie-4.5-300b-a47b',
-  'google/gemini-2.0-flash-exp:free',
-  'qwen/qwen3-235b-a22b:free',
-  'meta-llama/llama-3.3-70b-instruct:free',
-  'mistralai/mistral-small-3.1-24b-instruct:free',
+  'nvidia/nemotron-3.5-lightning:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'google/gemma-4-31b-it:free',
+  'z-ai/glm-5.3:free',
+  'nvidia/nemotron-3-ultra-550b-a55b:free',
 ];
+
+const DEAD_MODEL_TTL_MS = 10 * 60_000;
+const CATALOG_CACHE_TTL_MS = 15 * 60_000;
+const deadModelUntil = new Map<string, number>();
+let cachedLiveCatalog: { fetchedAt: number; vision: string[]; text: string[] } | null = null;
+
+function isModelMarkedDead(model: string, now = Date.now()): boolean {
+  const until = deadModelUntil.get(model);
+  if (!until) return false;
+  if (now > until) {
+    deadModelUntil.delete(model);
+    return false;
+  }
+  return true;
+}
 
 function buildCandidateModelPool(
   primarySingle: string | undefined,
   configuredCsv: string | undefined,
   defaults: string[],
+  liveCached: string[] = [],
 ): string[] {
   const fromCsv = (configuredCsv ?? '')
     .split(',')
@@ -35,6 +51,7 @@ function buildCandidateModelPool(
   const rawList = [
     ...(primarySingle?.trim() ? [primarySingle.trim()] : []),
     ...fromCsv,
+    ...liveCached,
     ...defaults,
   ];
   const seen = new Set<string>();
@@ -45,7 +62,10 @@ function buildCandidateModelPool(
       unique.push(m);
     }
   }
-  return unique.slice(0, 5);
+  const now = Date.now();
+  const active = unique.filter((m) => !isModelMarkedDead(m, now));
+  const pool = active.length > 0 ? active : unique;
+  return pool.slice(0, 6);
 }
 
 interface OpenRouterSuccess<T> {
@@ -53,6 +73,85 @@ interface OpenRouterSuccess<T> {
   parsed: T;
   promptTokens: number | null;
   completionTokens: number | null;
+}
+
+function extractAssistantMessageText(raw: {
+  choices?: Array<{
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }>;
+      reasoning?: string;
+    };
+  }>;
+}): string {
+  const msg = raw.choices?.[0]?.message;
+  if (!msg) return '';
+  if (typeof msg.content === 'string' && msg.content.trim()) {
+    return msg.content;
+  }
+  if (Array.isArray(msg.content)) {
+    const joined = msg.content
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+  if (typeof msg.reasoning === 'string' && msg.reasoning.trim()) {
+    return msg.reasoning;
+  }
+  return '';
+}
+
+async function discoverLiveFreeOpenRouterModels(
+  env: WorkerEnv,
+  fetchImpl: typeof fetch,
+): Promise<{ vision: string[]; text: string[] } | null> {
+  const endpoint = (env.OPENROUTER_API_ENDPOINT ?? 'https://openrouter.ai/api/v1/chat/completions').trim();
+  if (!endpoint.includes('openrouter.ai')) return null;
+
+  const now = Date.now();
+  if (cachedLiveCatalog && now - cachedLiveCatalog.fetchedAt < CATALOG_CACHE_TTL_MS) {
+    return cachedLiveCatalog;
+  }
+
+  const modelsUrl = endpoint.replace(/\/chat\/completions\/?$/, '/models');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort('catalog-timeout'), 6_000);
+  try {
+    const res = await fetchImpl(modelsUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as {
+      data?: Array<{
+        id?: string;
+        architecture?: { input_modalities?: string[]; modality?: string };
+      }>;
+    };
+    const entries = Array.isArray(payload?.data) ? payload.data : [];
+    const freeEntries = entries.filter((m) => {
+      const id = typeof m.id === 'string' ? m.id : '';
+      return id.endsWith(':free') && !id.includes('~') && !id.includes('toolcall') && id !== 'openrouter/free';
+    });
+    const vision = freeEntries
+      .filter((m) => {
+        const mods = m.architecture?.input_modalities ?? [];
+        const modStr = m.architecture?.modality ?? '';
+        return mods.includes('image') || modStr.includes('image');
+      })
+      .map((m) => m.id!)
+      .slice(0, 6);
+    const text = freeEntries.map((m) => m.id!).slice(0, 8);
+    if (vision.length === 0 && text.length === 0) return null;
+    cachedLiveCatalog = { fetchedAt: now, vision, text };
+    return cachedLiveCatalog;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callSingleOpenRouter<T>(
@@ -89,22 +188,35 @@ async function callSingleOpenRouter<T>(
       body: JSON.stringify({
         model,
         messages,
-        temperature: 0.3,
+        temperature: 0.25,
         max_tokens: 2048,
       }),
     });
 
     if (!res.ok) {
       const status = res.status;
-      throw new HttpApiError(status === 429 ? 429 : 502, 'AI_UPSTREAM_ERROR', `${model} HTTP ${status}`);
+      const errSnippet = await res.text().catch(() => '');
+      if (status === 404 || (status === 400 && /valid model|no endpoints/i.test(errSnippet))) {
+        deadModelUntil.set(model, Date.now() + DEAD_MODEL_TTL_MS);
+      }
+      throw new HttpApiError(
+        status === 429 ? 429 : 502,
+        'AI_UPSTREAM_ERROR',
+        `${model} HTTP ${status}${errSnippet ? `: ${errSnippet.slice(0, 140)}` : ''}`,
+      );
     }
 
     const raw = (await res.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: string } }>;
+      choices?: Array<{
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }>;
+          reasoning?: string;
+        };
+      }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    const content = raw.choices?.[0]?.message?.content ?? '';
+    const content = extractAssistantMessageText(raw);
     const parsedJson = extractJsonObjectFromText(content);
     const validated = validator(parsedJson);
     const resolvedModel = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : model;
@@ -120,18 +232,13 @@ async function callSingleOpenRouter<T>(
   }
 }
 
-/**
- * Hedged parallel multi-model race: fires all candidate OpenRouter models concurrently
- * and resolves immediately with whichever valid model produces a schema-compliant answer fastest,
- * aborting all slower in-flight model calls right away.
- */
-async function raceOpenRouterModels<T>(
+async function runSingleRaceBatch<T>(
   env: WorkerEnv,
   candidateModels: string[],
   messages: unknown[],
   requestId: string,
   validator: (parsed: Record<string, unknown>) => T,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch,
 ): Promise<OpenRouterSuccess<T>> {
   const controllers = candidateModels.map(() => new AbortController());
   const attempts = candidateModels.map((model, idx) =>
@@ -144,7 +251,6 @@ async function raceOpenRouterModels<T>(
       controllers[idx].signal,
       fetchImpl,
     ).then((winner) => {
-      // Cancel all other slower requests immediately
       controllers.forEach((ctrl, j) => {
         if (j !== idx && !ctrl.signal.aborted) {
           ctrl.abort('faster-model-won');
@@ -154,10 +260,58 @@ async function raceOpenRouterModels<T>(
     }),
   );
 
+  return await Promise.any(attempts);
+}
+
+/**
+ * Hedged parallel multi-model race: fires all candidate OpenRouter models concurrently
+ * and resolves immediately with whichever valid model produces a schema-compliant answer fastest,
+ * aborting all slower in-flight model calls right away.
+ * If configured slugs have gone stale (HTTP 404), auto-discovers live :free OpenRouter models once.
+ */
+async function raceOpenRouterModels<T>(
+  env: WorkerEnv,
+  candidateModels: string[],
+  messages: unknown[],
+  requestId: string,
+  validator: (parsed: Record<string, unknown>) => T,
+  fetchImpl: typeof fetch = fetch,
+  capabilityKind: 'vision' | 'text' = 'text',
+): Promise<OpenRouterSuccess<T>> {
   try {
-    return await Promise.any(attempts);
+    return await runSingleRaceBatch(env, candidateModels, messages, requestId, validator, fetchImpl);
   } catch (aggErr) {
     const errors = aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
+    const has404OrMissing = errors.some(
+      (e) => e instanceof Error && /HTTP 404|valid model|no endpoints/i.test(e.message),
+    );
+    if (has404OrMissing) {
+      cachedLiveCatalog = null;
+      const catalog = await discoverLiveFreeOpenRouterModels(env, fetchImpl);
+      const discovered = capabilityKind === 'vision' ? catalog?.vision ?? [] : catalog?.text ?? [];
+      const fallbackModels = discovered.filter((m) => !candidateModels.includes(m)).slice(0, 5);
+      if (fallbackModels.length > 0) {
+        try {
+          return await runSingleRaceBatch(
+            env,
+            fallbackModels,
+            messages,
+            `${requestId}:live`,
+            validator,
+            fetchImpl,
+          );
+        } catch (retryErr) {
+          const retryErrors = retryErr instanceof AggregateError ? retryErr.errors : [retryErr];
+          const firstRetryErr = retryErrors[0] as Error | undefined;
+          throw new HttpApiError(
+            502,
+            'AI_RACE_FAILED',
+            firstRetryErr?.message || 'All OpenRouter live fallback models failed.',
+          );
+        }
+      }
+    }
+
     const httpErr = errors.find((e): e is HttpApiError => e instanceof HttpApiError);
     const lastErr = errors[0] as Error | undefined;
     if (httpErr && errors.every((e) => e instanceof HttpApiError && e.status === 429)) {
@@ -174,7 +328,7 @@ async function raceOpenRouterModels<T>(
 async function logAiUsage(
   env: WorkerEnv,
   entry: {
-    userId: string;
+    userId: string | null;
     requestId: string;
     traceId: string;
     capability: string;
@@ -222,11 +376,13 @@ export async function handleAiGatewayRoutes(
     env.OPENROUTER_VISION_MODEL,
     env.OPENROUTER_VISION_MODELS,
     DEFAULT_VISION_RACE_MODELS,
+    cachedLiveCatalog?.vision ?? [],
   );
   const recipeCandidates = buildCandidateModelPool(
     env.OPENROUTER_RECIPE_MODEL,
     env.OPENROUTER_RECIPE_MODELS,
     DEFAULT_RECIPE_RACE_MODELS,
+    cachedLiveCatalog?.text ?? [],
   );
   const configured = apiKey.length > 0;
 
@@ -267,7 +423,7 @@ export async function handleAiGatewayRoutes(
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/vision/recognize') {
-    const user = await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody<{
       frameDigest?: string;
       localeCode?: string;
@@ -303,7 +459,7 @@ export async function handleAiGatewayRoutes(
           {
             role: 'system',
             content:
-              'You identify visible food ingredients in kitchen photos. Respond with STRICT valid JSON only: {"detections":[{"detectionId":"det_1","candidateFoodNames":["Tomato"],"normalizedIdentity":"tomato","confidenceClassification":"HIGH","explanation":"Visible red tomato","confirmationRequired":false}]}. Never include boundingBox coordinates or markdown.',
+              'You identify visible food ingredients, groceries, and dishes in photos. Respond with STRICT valid JSON only: {"detections":[{"detectionId":"det_1","candidateFoodNames":["Tomato"],"normalizedIdentity":"tomato","confidenceClassification":"HIGH","explanation":"Visible red tomato","confirmationRequired":false}]}. If no food or ingredients are visible in the photo, return {"detections":[]}. Never include boundingBox coordinates or markdown.',
           },
           {
             role: 'user',
@@ -322,10 +478,11 @@ export async function handleAiGatewayRoutes(
         meta.requestId,
         (rawParsed) => normalizeAndValidateVisionJson(rawParsed),
         fetchImpl,
+        'vision',
       );
 
       await logAiUsage(env, {
-        userId: user.userId,
+        userId: user?.userId ?? null,
         requestId: meta.requestId,
         traceId: meta.correlationId,
         capability: 'FOOD_RECOGNITION',
@@ -346,7 +503,7 @@ export async function handleAiGatewayRoutes(
       });
     } catch (err) {
       await logAiUsage(env, {
-        userId: user.userId,
+        userId: user?.userId ?? null,
         requestId: meta.requestId,
         traceId: meta.correlationId,
         capability: 'FOOD_RECOGNITION',
@@ -363,7 +520,7 @@ export async function handleAiGatewayRoutes(
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/vision/objects') {
-    await requireAuth(request, env);
+    await optionalAuth(request, env);
     return jsonResponse({
       status: 'NOT_CONFIGURED',
       providerId: 'zestory-object-detector',
@@ -373,7 +530,7 @@ export async function handleAiGatewayRoutes(
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/recipes/generate') {
-    const user = await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody<{
       allergies?: string[];
       strictDietaryTags?: string[];
@@ -405,6 +562,7 @@ export async function handleAiGatewayRoutes(
         meta.requestId,
         (rawParsed) => normalizeAndValidateRecipeJson(rawParsed),
         fetchImpl,
+        'text',
       );
 
       const normalized = winner.parsed;
@@ -418,7 +576,7 @@ export async function handleAiGatewayRoutes(
       }
 
       await logAiUsage(env, {
-        userId: user.userId,
+        userId: user?.userId ?? null,
         requestId: meta.requestId,
         traceId: meta.correlationId,
         capability: 'RECIPE_GENERATION',
@@ -436,7 +594,7 @@ export async function handleAiGatewayRoutes(
       });
     } catch (err) {
       await logAiUsage(env, {
-        userId: user.userId,
+        userId: user?.userId ?? null,
         requestId: meta.requestId,
         traceId: meta.correlationId,
         capability: 'RECIPE_GENERATION',
@@ -453,169 +611,277 @@ export async function handleAiGatewayRoutes(
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/recipes/edit') {
-    const user = await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody<{ allergies?: string[]; strictDietaryTags?: string[] }>(request);
     if (!configured) {
       return jsonResponse({ status: 'NOT_CONFIGURED', message: 'OPENROUTER_API_KEY not configured.' });
     }
     const started = Date.now();
-    const winner = await raceOpenRouterModels(
-      env,
-      recipeCandidates,
-      [
-        {
-          role: 'system',
-          content:
-            'Apply only the requested selective edit to recipeSnapshot. Return STRICT JSON only with { "editSummary": string, "updatedRecipe": { ...full Zestory recipe JSON... } }.',
+    try {
+      const winner = await raceOpenRouterModels(
+        env,
+        recipeCandidates,
+        [
+          {
+            role: 'system',
+            content:
+              'Apply only the requested selective edit to recipeSnapshot. Return STRICT JSON only with { "editSummary": string, "updatedRecipe": { ...full Zestory recipe JSON... } }.',
+          },
+          { role: 'user', content: JSON.stringify(body) },
+        ],
+        meta.requestId,
+        (rawParsed) => {
+          const updatedRecipe = normalizeAndValidateRecipeJson(
+            ((rawParsed.updatedRecipe as Record<string, unknown>) ?? rawParsed) as Record<string, unknown>,
+          );
+          return {
+            editSummary:
+              typeof rawParsed.editSummary === 'string' ? rawParsed.editSummary : 'Updated recipe selectively',
+            updatedRecipe,
+          };
         },
-        { role: 'user', content: JSON.stringify(body) },
-      ],
-      meta.requestId,
-      (rawParsed) => {
-        const updatedRecipe = normalizeAndValidateRecipeJson(
-          ((rawParsed.updatedRecipe as Record<string, unknown>) ?? rawParsed) as Record<string, unknown>,
-        );
-        return {
-          editSummary:
-            typeof rawParsed.editSummary === 'string' ? rawParsed.editSummary : 'Updated recipe selectively',
-          updatedRecipe,
-        };
-      },
-      fetchImpl,
-    );
-    const safety = validateRecipeSafety(
-      winner.parsed.updatedRecipe as { ingredients?: Array<{ name?: string }> },
-      body.allergies ?? [],
-      body.strictDietaryTags ?? [],
-    );
-    if (!safety.approved) {
-      throw new HttpApiError(422, 'SAFETY_BLOCKED', `Edited recipe blocked: ${safety.blockers.join('; ')}`);
+        fetchImpl,
+        'text',
+      );
+      const safety = validateRecipeSafety(
+        winner.parsed.updatedRecipe as { ingredients?: Array<{ name?: string }> },
+        body.allergies ?? [],
+        body.strictDietaryTags ?? [],
+      );
+      if (!safety.approved) {
+        throw new HttpApiError(422, 'SAFETY_BLOCKED', `Edited recipe blocked: ${safety.blockers.join('; ')}`);
+      }
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'RECIPE_EDITING',
+        modelIdentifier: winner.model,
+        latencyMs: Date.now() - started,
+        promptTokens: winner.promptTokens,
+        completionTokens: winner.completionTokens,
+        success: true,
+      });
+      return jsonResponse({
+        editSummary: winner.parsed.editSummary,
+        updatedRecipe: winner.parsed.updatedRecipe,
+        winningModel: winner.model,
+        modelProvider: `OpenRouter (${winner.model})`,
+        safetyReport: safety,
+      });
+    } catch (err) {
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'RECIPE_EDITING',
+        modelIdentifier: recipeCandidates.join('|'),
+        latencyMs: Date.now() - started,
+        promptTokens: null,
+        completionTokens: null,
+        success: false,
+        errorCode: (err as Error).message,
+      });
+      if (err instanceof HttpApiError) throw err;
+      throw new HttpApiError(502, 'AI_EDIT_FAILED', (err as Error).message);
     }
-    await logAiUsage(env, {
-      userId: user.userId,
-      requestId: meta.requestId,
-      traceId: meta.correlationId,
-      capability: 'RECIPE_EDITING',
-      modelIdentifier: winner.model,
-      latencyMs: Date.now() - started,
-      promptTokens: winner.promptTokens,
-      completionTokens: winner.completionTokens,
-      success: true,
-    });
-    return jsonResponse({
-      editSummary: winner.parsed.editSummary,
-      updatedRecipe: winner.parsed.updatedRecipe,
-      winningModel: winner.model,
-      modelProvider: `OpenRouter (${winner.model})`,
-      safetyReport: safety,
-    });
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/recipes/substitute') {
-    await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody<{ allergies?: string[]; strictDietaryTags?: string[] }>(request);
     if (!configured) {
       return jsonResponse({ status: 'NOT_CONFIGURED', message: 'OPENROUTER_API_KEY not configured.' });
     }
-    const winner = await raceOpenRouterModels(
-      env,
-      recipeCandidates,
-      [
-        {
-          role: 'system',
-          content:
-            'Suggest safe ingredient substitutes in STRICT JSON: { "options": [{ "substituteName": string, "replacementQuantity": number, "replacementUnit": string, "tasteImpact": string, "textureImpact": string, "cookingMethodImpact": string, "limitations": string }] }.',
+    const started = Date.now();
+    try {
+      const winner = await raceOpenRouterModels(
+        env,
+        recipeCandidates,
+        [
+          {
+            role: 'system',
+            content:
+              'Suggest safe ingredient substitutes in STRICT JSON: { "options": [{ "substituteName": string, "replacementQuantity": number, "replacementUnit": string, "tasteImpact": string, "textureImpact": string, "cookingMethodImpact": string, "limitations": string }] }.',
+          },
+          { role: 'user', content: JSON.stringify(body) },
+        ],
+        meta.requestId,
+        (rawParsed) => {
+          if (!Array.isArray(rawParsed.options)) {
+            throw new Error('Substitutions output missing options array');
+          }
+          return rawParsed.options as Array<Record<string, unknown>>;
         },
-        { role: 'user', content: JSON.stringify(body) },
-      ],
-      meta.requestId,
-      (rawParsed) => {
-        if (!Array.isArray(rawParsed.options)) {
-          throw new Error('Substitutions output missing options array');
-        }
-        return rawParsed.options as Array<Record<string, unknown>>;
-      },
-      fetchImpl,
-    );
-    const safeOptions = winner.parsed.filter((opt) => {
-      const check = validateRecipeSafety(
-        { ingredients: [{ name: String(opt.substituteName ?? '') }] },
-        body.allergies ?? [],
-        body.strictDietaryTags ?? [],
+        fetchImpl,
+        'text',
       );
-      return check.approved;
-    });
-    return jsonResponse({
-      options: safeOptions,
-      winningModel: winner.model,
-      modelProvider: `OpenRouter (${winner.model})`,
-    });
+      const safeOptions = winner.parsed.filter((opt) => {
+        const check = validateRecipeSafety(
+          { ingredients: [{ name: String(opt.substituteName ?? '') }] },
+          body.allergies ?? [],
+          body.strictDietaryTags ?? [],
+        );
+        return check.approved;
+      });
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'INGREDIENT_SUBSTITUTION',
+        modelIdentifier: winner.model,
+        latencyMs: Date.now() - started,
+        promptTokens: winner.promptTokens,
+        completionTokens: winner.completionTokens,
+        success: true,
+      });
+      return jsonResponse({
+        options: safeOptions,
+        winningModel: winner.model,
+        modelProvider: `OpenRouter (${winner.model})`,
+      });
+    } catch (err) {
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'INGREDIENT_SUBSTITUTION',
+        modelIdentifier: recipeCandidates.join('|'),
+        latencyMs: Date.now() - started,
+        promptTokens: null,
+        completionTokens: null,
+        success: false,
+        errorCode: (err as Error).message,
+      });
+      if (err instanceof HttpApiError) throw err;
+      throw new HttpApiError(502, 'AI_SUBSTITUTION_FAILED', (err as Error).message);
+    }
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/recipes/translate') {
-    await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody(request);
     if (!configured) {
       return jsonResponse({ status: 'NOT_CONFIGURED', message: 'OPENROUTER_API_KEY not configured.' });
     }
-    const winner = await raceOpenRouterModels(
-      env,
-      recipeCandidates,
-      [
-        {
-          role: 'system',
-          content:
-            'Translate recipe preserving exact quantities and ingredient count. Return STRICT JSON: { "translatedTitle": string, "translatedSubtitle": string, "translatedIngredients": [{ "name": string, "preparationNote": string }], "translatedSteps": [{ "title": string, "instruction": string }] }.',
+    const started = Date.now();
+    try {
+      const winner = await raceOpenRouterModels(
+        env,
+        recipeCandidates,
+        [
+          {
+            role: 'system',
+            content:
+              'Translate recipe preserving exact quantities and ingredient count. Return STRICT JSON: { "translatedTitle": string, "translatedSubtitle": string, "translatedIngredients": [{ "name": string, "preparationNote": string }], "translatedSteps": [{ "title": string, "instruction": string }] }.',
+          },
+          { role: 'user', content: JSON.stringify(body) },
+        ],
+        meta.requestId,
+        (rawParsed) => {
+          if (typeof rawParsed.translatedTitle !== 'string' || !rawParsed.translatedTitle.trim()) {
+            throw new Error('Translation output missing translatedTitle');
+          }
+          return rawParsed;
         },
-        { role: 'user', content: JSON.stringify(body) },
-      ],
-      meta.requestId,
-      (rawParsed) => {
-        if (typeof rawParsed.translatedTitle !== 'string' || !rawParsed.translatedTitle.trim()) {
-          throw new Error('Translation output missing translatedTitle');
-        }
-        return rawParsed;
-      },
-      fetchImpl,
-    );
-    return jsonResponse({
-      ...winner.parsed,
-      winningModel: winner.model,
-      modelProvider: `OpenRouter (${winner.model})`,
-    });
+        fetchImpl,
+        'text',
+      );
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'RECIPE_TRANSLATION',
+        modelIdentifier: winner.model,
+        latencyMs: Date.now() - started,
+        promptTokens: winner.promptTokens,
+        completionTokens: winner.completionTokens,
+        success: true,
+      });
+      return jsonResponse({
+        ...winner.parsed,
+        winningModel: winner.model,
+        modelProvider: `OpenRouter (${winner.model})`,
+      });
+    } catch (err) {
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'RECIPE_TRANSLATION',
+        modelIdentifier: recipeCandidates.join('|'),
+        latencyMs: Date.now() - started,
+        promptTokens: null,
+        completionTokens: null,
+        success: false,
+        errorCode: (err as Error).message,
+      });
+      if (err instanceof HttpApiError) throw err;
+      throw new HttpApiError(502, 'AI_TRANSLATION_FAILED', (err as Error).message);
+    }
   }
 
   if (method === 'POST' && subPath === '/api/v1/ai-gateway/assistant/cooking') {
-    await requireAuth(request, env);
+    const user = await optionalAuth(request, env);
     const body = await readJsonBody(request);
     if (!configured) {
       return jsonResponse({ status: 'NOT_CONFIGURED', message: 'OPENROUTER_API_KEY not configured.' });
     }
-    const winner = await raceOpenRouterModels(
-      env,
-      recipeCandidates,
-      [
-        {
-          role: 'system',
-          content:
-            'Answer the step-specific cooking question concisely and safely. Return STRICT JSON: { "answer": string, "safetyGuidanceNote": string | null }.',
+    const started = Date.now();
+    try {
+      const winner = await raceOpenRouterModels(
+        env,
+        recipeCandidates,
+        [
+          {
+            role: 'system',
+            content:
+              'Answer the step-specific cooking question concisely and safely. Return STRICT JSON: { "answer": string, "safetyGuidanceNote": string | null }.',
+          },
+          { role: 'user', content: JSON.stringify(body) },
+        ],
+        meta.requestId,
+        (rawParsed) => {
+          if (typeof rawParsed.answer !== 'string' || !rawParsed.answer.trim()) {
+            throw new Error('Assistant output missing answer');
+          }
+          return rawParsed;
         },
-        { role: 'user', content: JSON.stringify(body) },
-      ],
-      meta.requestId,
-      (rawParsed) => {
-        if (typeof rawParsed.answer !== 'string' || !rawParsed.answer.trim()) {
-          throw new Error('Assistant output missing answer');
-        }
-        return rawParsed;
-      },
-      fetchImpl,
-    );
-    return jsonResponse({
-      ...winner.parsed,
-      winningModel: winner.model,
-      modelProvider: `OpenRouter (${winner.model})`,
-    });
+        fetchImpl,
+        'text',
+      );
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'COOKING_ASSISTANT',
+        modelIdentifier: winner.model,
+        latencyMs: Date.now() - started,
+        promptTokens: winner.promptTokens,
+        completionTokens: winner.completionTokens,
+        success: true,
+      });
+      return jsonResponse({
+        ...winner.parsed,
+        winningModel: winner.model,
+        modelProvider: `OpenRouter (${winner.model})`,
+      });
+    } catch (err) {
+      await logAiUsage(env, {
+        userId: user?.userId ?? null,
+        requestId: meta.requestId,
+        traceId: meta.correlationId,
+        capability: 'COOKING_ASSISTANT',
+        modelIdentifier: recipeCandidates.join('|'),
+        latencyMs: Date.now() - started,
+        promptTokens: null,
+        completionTokens: null,
+        success: false,
+        errorCode: (err as Error).message,
+      });
+      if (err instanceof HttpApiError) throw err;
+      throw new HttpApiError(502, 'AI_ASSISTANT_FAILED', (err as Error).message);
+    }
   }
 
   return null;

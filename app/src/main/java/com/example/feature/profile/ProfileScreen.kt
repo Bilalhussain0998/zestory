@@ -1,6 +1,7 @@
 package com.example.feature.profile
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,19 +19,34 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HealthAndSafety
+import androidx.compose.material.icons.outlined.ImportExport
 import androidx.compose.material.icons.outlined.Kitchen
-import androidx.compose.material.icons.outlined.Login
-import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.RestaurantMenu
+import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,6 +54,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +65,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,17 +74,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.AppConfig
 import com.example.core.designsystem.components.ZestoryBrandMark
 import com.example.core.designsystem.motion.ZestoryAnimatedIntCounter
 import com.example.core.designsystem.motion.ZestoryCollapsibleSection
+import com.example.core.designsystem.motion.ZestoryScrollToTopButton
 import com.example.core.designsystem.motion.ZestoryStaggeredEntrance
 import com.example.core.designsystem.motion.zestoryPressScale
+import com.example.core.designsystem.motion.zestoryScrollItemMotion
 import com.example.core.designsystem.theme.ZestoryForestGreen
+import com.example.core.designsystem.theme.ZestoryForestGreenDeep
 import com.example.core.designsystem.theme.ZestoryForestGreenSoft
 import com.example.core.designsystem.theme.ZestoryLeafGreenContainer
 import com.example.core.designsystem.theme.ZestoryWarning
@@ -98,115 +124,184 @@ fun ProfileScreen(
   isGoogleSignedIn: Boolean = false,
   googleEmail: String? = null,
   onContinueWithGoogle: (() -> Unit)? = null,
+  isAuthBusy: Boolean = false,
+  authStatusMessage: String? = null,
+  onDismissAuthStatus: () -> Unit = {},
+  onSyncCloudNow: (() -> Unit)? = null,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val listState = rememberLazyListState()
+
   var showNameDialog by remember { mutableStateOf(false) }
-  var showRegisterDialog by remember { mutableStateOf(false) }
   var showAddInventoryDialog by remember { mutableStateOf(false) }
   var showDeveloperAiStatus by remember { mutableStateOf(false) }
+  var showDietaryEditor by remember { mutableStateOf(false) }
+  var showAdvancedTools by remember { mutableStateOf(false) }
+
+  val isCloudSignedIn = isGoogleSignedIn || state.preferences.isRegisteredAccount
+  val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 720.dp)
         .testTag("profile_list"),
-      contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+      contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 76.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // Guest Account & Brand Header Card
-      item {
-        ZestoryStaggeredEntrance(entranceKey = "profile_header", index = 0) {
+      // 1. Account & Cloud Sync Card — Clear 1-step action
+      item(key = "profile_header") {
+        ZestoryStaggeredEntrance(
+          entranceKey = "profile_header",
+          index = 0,
+          modifier = Modifier.zestoryScrollItemMotion(listState, "profile_header"),
+        ) {
           Card(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
           ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                ZestoryBrandMark(size = 52.dp, cornerRadius = 14.dp)
+                ZestoryBrandMark(size = 52.dp, cornerRadius = 15.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
                     text = state.preferences.preferredName,
                     style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
-                  Text(
-                    text = if (state.preferences.isRegisteredAccount) {
-                      "Local Profile (${state.preferences.accountEmail ?: "Saved"}) • Guest-free"
-                    } else {
-                      "Guest Kitchen Mode • All personal features free"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ZestoryForestGreen,
-                  )
+                  Spacer(Modifier.height(2.dp))
+                  Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isCloudSignedIn) ZestoryLeafGreenContainer else ZestoryForestGreenSoft,
+                  ) {
+                    Text(
+                      text = when {
+                        isGoogleSignedIn -> "Cloud Synced • ${googleEmail ?: "Google"}"
+                        state.preferences.isRegisteredAccount -> "Account • ${state.preferences.accountEmail ?: "Signed in"}"
+                        else -> "Guest Kitchen Mode • Device only"
+                      },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = ZestoryForestGreenDeep,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                  }
                 }
-                TextButton(onClick = { showNameDialog = true }) {
-                  Text("Edit")
-                }
-              }
-              Spacer(Modifier.height(10.dp))
-              if (onContinueWithGoogle != null && !isGoogleSignedIn) {
-                Button(
-                  onClick = onContinueWithGoogle,
-                  colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.fillMaxWidth().testTag("profile_google_signin_button"),
+                IconButton(
+                  onClick = { showNameDialog = true },
+                  modifier = Modifier.testTag("profile_edit_name_button"),
                 ) {
-                  Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(8.dp))
-                  Text("Continue with Google")
+                  Icon(Icons.Outlined.Edit, contentDescription = "Edit kitchen name", tint = ZestoryForestGreen)
                 }
-                Spacer(Modifier.height(8.dp))
               }
-              if (AppConfig.isBackendConfigured) {
-                OutlinedButton(
-                  onClick = onOpenAccountManagement,
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.fillMaxWidth().testTag("profile_cloud_auth_button"),
+
+              ZestoryCollapsibleSection(visible = !authStatusMessage.isNullOrBlank()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = ZestoryLeafGreenContainer) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = authStatusMessage.orEmpty(),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = ZestoryForestGreenDeep,
+                      modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onDismissAuthStatus) {
+                      Text("Dismiss")
+                    }
+                  }
+                }
+              }
+
+              if (!isCloudSignedIn) {
+                if (onContinueWithGoogle != null) {
+                  val googleInteraction = remember { MutableInteractionSource() }
+                  Button(
+                    onClick = onContinueWithGoogle,
+                    enabled = !isAuthBusy,
+                    interactionSource = googleInteraction,
+                    colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(50.dp)
+                      .zestoryPressScale(googleInteraction)
+                      .testTag("profile_google_signin_button"),
+                  ) {
+                    Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                      text = if (isAuthBusy) "Connecting Google..." else "Continue with Google",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                }
+
+                if (AppConfig.isBackendConfigured) {
+                  val emailInteraction = remember { MutableInteractionSource() }
+                  OutlinedButton(
+                    onClick = onOpenAccountManagement,
+                    enabled = !isAuthBusy,
+                    interactionSource = emailInteraction,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(48.dp)
+                      .zestoryPressScale(emailInteraction)
+                      .testTag("profile_cloud_auth_button"),
+                  ) {
+                    Text("Sign Up or Sign In with Email")
+                  }
+                }
+
+                Text(
+                  text = "Your recipes & pantry work offline anytime. Sign in to back up and sync across devices.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  Icon(Icons.Outlined.Login, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(8.dp))
-                  Text(
-                    when {
-                      isGoogleSignedIn -> "Google Connected (${googleEmail ?: "Synced"}) • Manage"
-                      state.preferences.isRegisteredAccount -> "Manage Cloud Account & Sessions"
-                      else -> "Email Sign Up / Sign In (Cloud AI)"
-                    },
-                  )
-                }
-                Spacer(Modifier.height(8.dp))
-              }
-              if (!state.preferences.isRegisteredAccount) {
-                OutlinedButton(
-                  onClick = { showRegisterDialog = true },
-                  shape = RoundedCornerShape(12.dp),
-                  modifier = Modifier.fillMaxWidth().testTag("profile_optional_register_button"),
-                ) {
-                  Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(8.dp))
-                  Text("Optional: Set Up Local Member Profile")
-                }
-                Spacer(Modifier.height(10.dp))
-              }
-              Surface(shape = RoundedCornerShape(12.dp), color = ZestoryForestGreenSoft) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                  Icon(
-                    if (AppConfig.isBackendConfigured) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
-                    contentDescription = null,
-                    tint = ZestoryForestGreen,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Spacer(Modifier.width(10.dp))
-                  Text(
-                    text = if (AppConfig.isBackendConfigured) {
-                      "Cloud server connected (${AppConfig.environment.label}). Sign up or sign in to sync across devices, create backups, and use Live Cloud AI."
-                    } else {
-                      "Offline-first local storage is active. Personalization, dietary safety, households, and queues run locally without requiring an account."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ZestoryForestGreen,
-                  )
+                  if (isGoogleSignedIn && onSyncCloudNow != null) {
+                    val syncInteraction = remember { MutableInteractionSource() }
+                    Button(
+                      onClick = onSyncCloudNow,
+                      enabled = !isAuthBusy,
+                      interactionSource = syncInteraction,
+                      colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+                      shape = RoundedCornerShape(12.dp),
+                      modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .zestoryPressScale(syncInteraction)
+                        .testTag("profile_sync_now_button"),
+                    ) {
+                      Icon(Icons.Outlined.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(Modifier.width(6.dp))
+                      Text(if (isAuthBusy) "Syncing..." else "Sync Now")
+                    }
+                  }
+                  OutlinedButton(
+                    onClick = onOpenAccountManagement,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .weight(1f)
+                      .height(48.dp)
+                      .testTag("profile_cloud_auth_button"),
+                  ) {
+                    Text("Manage Account")
+                  }
                 }
               }
             }
@@ -214,13 +309,17 @@ fun ProfileScreen(
         }
       }
 
-      // Household Collaboration & Workspace Switcher
-      item {
-        ZestoryStaggeredEntrance(entranceKey = "profile_workspace", index = 1) {
+      // 2. My Kitchen & Dietary Safety
+      item(key = "profile_kitchen_card") {
+        ZestoryStaggeredEntrance(
+          entranceKey = "profile_kitchen_card",
+          index = 1,
+          modifier = Modifier.zestoryScrollItemMotion(listState, "profile_kitchen_card"),
+        ) {
           Card(
             shape = RoundedCornerShape(22.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
           ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
               Row(
@@ -228,18 +327,7 @@ fun ProfileScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Icon(Icons.Outlined.Groups, contentDescription = null, tint = ZestoryForestGreen)
-                  Spacer(Modifier.width(8.dp))
-                  Column {
-                    Text("Kitchen Workspace & Households", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                      text = "Active: ${state.activeWorkspaceName}",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = ZestoryForestGreen,
-                    )
-                  }
-                }
+                Text("My Kitchen & Diet", style = MaterialTheme.typography.titleMedium)
                 val totalAlerts = state.unreadNotificationsCount + state.pendingInvitesCount
                 ZestoryCollapsibleSection(visible = totalAlerts > 0) {
                   Surface(shape = RoundedCornerShape(50), color = ZestoryWarningContainer) {
@@ -253,6 +341,7 @@ fun ProfileScreen(
                   }
                 }
               }
+
               FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -280,157 +369,152 @@ fun ProfileScreen(
                   )
                 }
               }
-              val hhInteraction = remember { MutableInteractionSource() }
-              Button(
+
+              HorizontalDivider(color = dividerColor)
+
+              ProfileMenuRow(
+                icon = Icons.Outlined.Groups,
+                title = "Households & Collaboration",
+                subtitle = "${state.activeHouseholds.size} household(s) • Active: ${state.activeWorkspaceName}",
+                testTag = "profile_open_household_hub",
                 onClick = onOpenHouseholdHub,
-                interactionSource = hhInteraction,
-                colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
+              )
+
+              HorizontalDivider(color = dividerColor)
+
+              val totalTracked = state.v2InventoryCount + state.inventoryItems.size
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(modifier = Modifier.weight(1f)) {
+                  ProfileMenuRow(
+                    icon = Icons.Outlined.Kitchen,
+                    title = "Kitchen Inventory ($totalTracked)",
+                    subtitle = "Batches, expiry & pantry tracking",
+                    testTag = "profile_open_inventory_workspace_button",
+                    onClick = onOpenInventoryWorkspace,
+                  )
+                }
+                TextButton(
+                  onClick = { showAddInventoryDialog = true },
+                  modifier = Modifier.testTag("profile_quick_add_inventory_button"),
+                ) {
+                  Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text("Add")
+                }
+              }
+
+              if (state.inventoryItems.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  state.inventoryItems.take(3).forEach { item ->
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(start = 36.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(item.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                          text = "${item.storageLocation} • ${item.quantityLabel.ifBlank { "No qty" }}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                      IconButton(onClick = { viewModel.removeInventoryItem(item.id) }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove ${item.name}")
+                      }
+                    }
+                  }
+                }
+              }
+
+              HorizontalDivider(color = dividerColor)
+
+              // Expandable Allergies & Strict Diet
+              val dietarySummary = buildString {
+                val aCount = state.preferences.allergies.size
+                val dCount = state.preferences.strictDietaryTags.size
+                if (aCount == 0 && dCount == 0) {
+                  append("None selected • Tap to set allergies or diet")
+                } else {
+                  if (aCount > 0) append("$aCount allergy warning(s)")
+                  if (aCount > 0 && dCount > 0) append(" • ")
+                  if (dCount > 0) append("$dCount strict diet(s)")
+                }
+              }
+              Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .zestoryPressScale(hhInteraction)
-                  .testTag("profile_open_household_hub"),
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { showDietaryEditor = !showDietaryEditor }
+                  .padding(vertical = 8.dp, horizontal = 4.dp)
+                  .testTag("profile_toggle_dietary_editor"),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Text("Open Household Collaboration Hub (${state.activeHouseholds.size})")
-              }
-            }
-          }
-        }
-      }
-
-      // Allergy & Dietary Safety (High Priority)
-      item {
-        Card(
-          shape = RoundedCornerShape(22.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        ) {
-          Column(modifier = Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Outlined.HealthAndSafety, contentDescription = null, tint = ZestoryWarning)
-              Spacer(Modifier.width(8.dp))
-              Text("Allergy & Dietary Safety", style = MaterialTheme.typography.titleMedium)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-              text = "Allergies flag ingredient derivatives and take priority over flexible preferences.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text("Allergies", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              AllergyOption.entries.forEach { allergy ->
-                val selected = allergy in state.preferences.allergies
-                FilterChip(
-                  selected = selected,
-                  onClick = { viewModel.toggleAllergy(allergy) },
-                  label = { Text(allergy.label) },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = ZestoryWarningContainer,
-                    selectedLabelColor = ZestoryWarning,
-                  ),
-                  modifier = Modifier.testTag("profile_allergy_${allergy.name}"),
+                Icon(Icons.Outlined.HealthAndSafety, contentDescription = null, tint = ZestoryWarning)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Allergies & Strict Diet", style = MaterialTheme.typography.bodyLarge)
+                  Text(dietarySummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(
+                  imageVector = if (showDietaryEditor) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                  contentDescription = if (showDietaryEditor) "Collapse diet editor" else "Expand diet editor",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Strict Dietary Preferences", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              listOf(
-                DietaryTag.VEGETARIAN,
-                DietaryTag.VEGAN,
-                DietaryTag.PESCATARIAN,
-                DietaryTag.GLUTEN_FREE,
-                DietaryTag.DAIRY_FREE,
-                DietaryTag.HALAL,
-                DietaryTag.KETO,
-              ).forEach { tag ->
-                val selected = tag in state.preferences.strictDietaryTags
-                FilterChip(
-                  selected = selected,
-                  onClick = { viewModel.toggleStrictDietary(tag) },
-                  label = { Text(tag.label) },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = ZestoryLeafGreenContainer,
-                    selectedLabelColor = ZestoryForestGreen,
-                  ),
-                )
-              }
-            }
-          }
-        }
-      }
 
-      // Kitchen Inventory Quick View
-      item {
-        Card(
-          shape = RoundedCornerShape(22.dp),
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-        ) {
-          Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Kitchen, contentDescription = null, tint = ZestoryForestGreen)
-                Spacer(Modifier.width(8.dp))
-                val totalTracked = state.v2InventoryCount + state.inventoryItems.size
-                Text("Kitchen Inventory ($totalTracked)", style = MaterialTheme.typography.titleMedium)
-              }
-              TextButton(onClick = { showAddInventoryDialog = true }) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add")
-              }
-            }
-            Text(
-              text = "${state.v2InventoryCount} tracked in Kitchen Inventory Intelligence (batches, expiry, storage, restocking).",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(10.dp))
-            val invBtnInteraction = remember { MutableInteractionSource() }
-            Button(
-              onClick = onOpenInventoryWorkspace,
-              interactionSource = invBtnInteraction,
-              colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .zestoryPressScale(invBtnInteraction)
-                .testTag("profile_open_inventory_workspace_button"),
-            ) {
-              Text("Open Full Inventory Workspace")
-            }
-            if (state.inventoryItems.isNotEmpty()) {
-              Spacer(Modifier.height(8.dp))
-              state.inventoryItems.forEach { item ->
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                  verticalAlignment = Alignment.CenterVertically,
+              ZestoryCollapsibleSection(visible = showDietaryEditor) {
+                Column(
+                  modifier = Modifier.padding(top = 6.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(item.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                      text = "${item.storageLocation} • ${item.quantityLabel.ifBlank { "No qty" }} • ${item.freshnessObservation}",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                  Text("Allergies", style = MaterialTheme.typography.labelLarge)
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    AllergyOption.entries.forEach { allergy ->
+                      val selected = allergy in state.preferences.allergies
+                      FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.toggleAllergy(allergy) },
+                        label = { Text(allergy.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = ZestoryWarningContainer,
+                          selectedLabelColor = ZestoryWarning,
+                        ),
+                        modifier = Modifier.testTag("profile_allergy_${allergy.name}"),
+                      )
+                    }
                   }
-                  IconButton(onClick = { viewModel.removeInventoryItem(item.id) }) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove ${item.name}")
+                  Text("Strict Dietary Preferences", style = MaterialTheme.typography.labelLarge)
+                  FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    listOf(
+                      DietaryTag.VEGETARIAN,
+                      DietaryTag.VEGAN,
+                      DietaryTag.PESCATARIAN,
+                      DietaryTag.GLUTEN_FREE,
+                      DietaryTag.DAIRY_FREE,
+                      DietaryTag.HALAL,
+                      DietaryTag.KETO,
+                    ).forEach { tag ->
+                      val selected = tag in state.preferences.strictDietaryTags
+                      FilterChip(
+                        selected = selected,
+                        onClick = { viewModel.toggleStrictDietary(tag) },
+                        label = { Text(tag.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = ZestoryLeafGreenContainer,
+                          selectedLabelColor = ZestoryForestGreen,
+                        ),
+                      )
+                    }
                   }
                 }
               }
@@ -439,76 +523,83 @@ fun ProfileScreen(
         }
       }
 
-      // Personalization, Localization, Accessibility & Notification Hub
-      item {
+      // 3. App Preferences
+      item(key = "profile_settings_card") {
         Card(
           shape = RoundedCornerShape(22.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+          modifier = Modifier.zestoryScrollItemMotion(listState, "profile_settings_card"),
         ) {
-          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Outlined.Tune, contentDescription = null, tint = ZestoryForestGreen)
-              Spacer(Modifier.width(8.dp))
-              Text("Personalization, Units & Accessibility", style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-              text = "Language: ${state.preferences.languagePreferences.languageCode.uppercase()} • Region: ${state.preferences.regionalPreferences.regionDisplayName} • Text: ${(state.preferences.accessibilityPreferences.textScaleFactor * 100).toInt()}%",
-              style = MaterialTheme.typography.bodySmall,
-              color = ZestoryForestGreen,
-            )
-            val persBtnInteraction = remember { MutableInteractionSource() }
-            Button(
+          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("App Preferences", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(2.dp))
+
+            ProfileMenuRow(
+              icon = Icons.Outlined.Tune,
+              title = "Personalization Hub",
+              subtitle = "Taste ranking, cuisines & nutrition goals",
+              testTag = "profile_open_personalization_hub",
               onClick = onOpenPersonalizationHub,
-              interactionSource = persBtnInteraction,
-              colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .zestoryPressScale(persBtnInteraction)
-                .testTag("profile_open_personalization_hub"),
-            ) {
-              Text("Open Personalization & Privacy Hub")
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              OutlinedButton(
-                onClick = onOpenCookingPrefs,
-                modifier = Modifier.testTag("profile_open_cooking_prefs"),
-              ) { Text("Cooking & Diet") }
-              OutlinedButton(
-                onClick = onOpenLanguageRegionUnits,
-                modifier = Modifier.testTag("profile_open_language_units"),
-              ) { Text("Language & Units") }
-              OutlinedButton(
-                onClick = onOpenAccessibility,
-                modifier = Modifier.testTag("profile_open_accessibility"),
-              ) { Text("Accessibility") }
-              OutlinedButton(
-                onClick = onOpenNotificationCenter,
-                modifier = Modifier.testTag("profile_open_notifications"),
-              ) { Text("Notifications") }
-            }
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.RestaurantMenu,
+              title = "Cooking & Diet Setup",
+              subtitle = "Skill level, equipment & serving sizes",
+              testTag = "profile_open_cooking_prefs",
+              onClick = onOpenCookingPrefs,
+            )
+            HorizontalDivider(color = dividerColor)
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column {
-                Text("Measurement Units", style = MaterialTheme.typography.bodyLarge)
-                Text(state.preferences.measurementSystem.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Box(modifier = Modifier.weight(1f)) {
+                ProfileMenuRow(
+                  icon = Icons.Outlined.Language,
+                  title = "Language & Units",
+                  subtitle = "${state.preferences.languagePreferences.languageCode.uppercase()} • ${state.preferences.measurementSystem.label}",
+                  testTag = "profile_open_language_units",
+                  onClick = onOpenLanguageRegionUnits,
+                )
               }
-              OutlinedButton(onClick = { viewModel.toggleMeasurementSystem() }) {
+              TextButton(onClick = { viewModel.toggleMeasurementSystem() }) {
                 Text("Switch")
               }
             }
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.Notifications,
+              title = "Notifications & Reminders",
+              subtitle = "Expiry alerts & meal plan reminders",
+              testTag = "profile_open_notifications",
+              onClick = onOpenNotificationCenter,
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.AccessibilityNew,
+              title = "Accessibility & Motion",
+              subtitle = "Text scale ${(state.preferences.accessibilityPreferences.textScaleFactor * 100).toInt()}% • Reduced motion",
+              testTag = "profile_open_accessibility",
+              onClick = onOpenAccessibility,
+            )
+            HorizontalDivider(color = dividerColor)
+
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp, horizontal = 4.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column(modifier = Modifier.weight(1f)) {
-                Text("Personalized Recommendations", style = MaterialTheme.typography.bodyLarge)
-                Text("Rank home recipes from preferences", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Smart Home Recommendations", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                  "Rank home recipes using your kitchen stock",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
               Switch(
                 checked = state.preferences.personalizationEnabled,
@@ -516,15 +607,7 @@ fun ProfileScreen(
                 colors = SwitchDefaults.colors(checkedTrackColor = ZestoryForestGreen),
               )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Outlined.PrivacyTip, contentDescription = null, tint = ZestoryForestGreen, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.width(8.dp))
-              Text(
-                text = "Privacy: Temporary scanner frames are not stored permanently. ${AppConfig.APP_NAME} v${AppConfig.APP_VERSION} • ${AppConfig.APP_TAGLINE}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+
             TextButton(onClick = { viewModel.replayOnboarding(onReplayOnboarding) }) {
               Text("Replay Welcome Guide")
             }
@@ -532,115 +615,172 @@ fun ProfileScreen(
         }
       }
 
-      // Data Management, Sync, Backup & Account Hub (Phase 14)
-      item {
+      // 4. Sync, Account & Backups Card
+      item(key = "profile_sync_backup_card") {
         Card(
           shape = RoundedCornerShape(22.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+          modifier = Modifier.zestoryScrollItemMotion(listState, "profile_sync_backup_card"),
         ) {
-          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Outlined.PrivacyTip, contentDescription = null, tint = ZestoryForestGreen)
-              Spacer(Modifier.width(8.dp))
-              Text("Account, Sync, Backup & Data Control", style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-              text = if (state.preferences.privacyAndLearningSettings.localOnlyStorageMode) {
-                "Local-Only Mode Active • SAF encrypted backups & portable JSON/CSV/PDF exports available offline."
-              } else {
-                "Offline-First Sync Tracking • Manage account sessions, integrity checks, backups & data migration."
-              },
-              style = MaterialTheme.typography.bodySmall,
-              color = ZestoryForestGreen,
+          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Account, Sync & Backups", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(2.dp))
+
+            ProfileMenuRow(
+              icon = Icons.Outlined.Devices,
+              title = "Account & Connected Devices",
+              subtitle = "Google sign-in, email login & active sessions",
+              testTag = "profile_open_account_mgmt_button",
+              onClick = onOpenAccountManagement,
             )
-            val syncBtnInteraction = remember { MutableInteractionSource() }
-            Button(
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.CloudSync,
+              title = "Cloud Sync & Integrity",
+              subtitle = if (state.preferences.privacyAndLearningSettings.localOnlyStorageMode) {
+                "Local-only mode active"
+              } else {
+                "Sync status & conflict resolver"
+              },
+              testTag = "profile_open_sync_data_button",
               onClick = onOpenSyncAndData,
-              interactionSource = syncBtnInteraction,
-              colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .zestoryPressScale(syncBtnInteraction)
-                .testTag("profile_open_sync_data_button"),
-            ) {
-              Text("Open Sync & Data Integrity Hub")
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              OutlinedButton(
-                onClick = onOpenAccountManagement,
-                modifier = Modifier.testTag("profile_open_account_mgmt_button"),
-              ) { Text("Sign In / Account") }
-              OutlinedButton(
-                onClick = onOpenBackupAndRestore,
-                modifier = Modifier.testTag("profile_open_backup_restore_button"),
-              ) { Text("Backup & Restore") }
-              OutlinedButton(
-                onClick = onOpenDataExportImport,
-                modifier = Modifier.testTag("profile_open_export_import_button"),
-              ) { Text("Export & Import") }
-              OutlinedButton(
-                onClick = onOpenCommandCenter,
-                modifier = Modifier.testTag("profile_open_command_center_button"),
-              ) { Text("Command Center") }
-              OutlinedButton(
-                onClick = onOpenWorkflowMonitor,
-                modifier = Modifier.testTag("profile_open_workflow_monitor_button"),
-              ) { Text("Workflows") }
-              OutlinedButton(
-                onClick = onOpenBackgroundActivity,
-                modifier = Modifier.testTag("profile_open_background_activity_button"),
-              ) { Text("Activity Center") }
-              OutlinedButton(
-                onClick = onOpenPrivacyDashboard,
-                modifier = Modifier.testTag("profile_open_privacy_dashboard_button"),
-              ) { Text("Privacy Dashboard") }
-              OutlinedButton(
-                onClick = onOpenConsentManagement,
-                modifier = Modifier.testTag("profile_open_consent_mgmt_button"),
-              ) { Text("Consent Controls") }
-              OutlinedButton(
-                onClick = onOpenSecurityCenter,
-                modifier = Modifier.testTag("profile_open_security_center_button"),
-              ) { Text("Security Center") }
-            }
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.Backup,
+              title = "Backup & Restore",
+              subtitle = "Create encrypted device or cloud snapshots",
+              testTag = "profile_open_backup_restore_button",
+              onClick = onOpenBackupAndRestore,
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.ImportExport,
+              title = "Export & Import",
+              subtitle = "Save recipes & pantry as JSON, CSV or PDF",
+              testTag = "profile_open_export_import_button",
+              onClick = onOpenDataExportImport,
+            )
           }
         }
       }
 
-      // Developer AI & Provider Status Entry
-      item {
+      // 5. Privacy, Security & Tools Card
+      item(key = "profile_data_privacy_card") {
         Card(
           shape = RoundedCornerShape(22.dp),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+          modifier = Modifier.zestoryScrollItemMotion(listState, "profile_data_privacy_card"),
         ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("AI Intelligence & Provider Status", style = MaterialTheme.typography.titleMedium)
-              Text(
-                text = "Mode: ${state.aiOperatingMode.label}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+          Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Privacy & Security", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(2.dp))
+
+            ProfileMenuRow(
+              icon = Icons.Outlined.PrivacyTip,
+              title = "Privacy Dashboard",
+              subtitle = "Scanner frame handling & personal data control",
+              testTag = "profile_open_privacy_dashboard_button",
+              onClick = onOpenPrivacyDashboard,
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.VerifiedUser,
+              title = "Consent Controls",
+              subtitle = "AI vision, telemetry & personalization permissions",
+              testTag = "profile_open_consent_mgmt_button",
+              onClick = onOpenConsentManagement,
+            )
+            HorizontalDivider(color = dividerColor)
+            ProfileMenuRow(
+              icon = Icons.Outlined.Security,
+              title = "Security Center",
+              subtitle = "Keystore protection & safety diagnostics",
+              testTag = "profile_open_security_center_button",
+              onClick = onOpenSecurityCenter,
+            )
+            HorizontalDivider(color = dividerColor)
+
+            // Advanced & Developer Tools (collapsed by default so main Profile stays clean)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { showAdvancedTools = !showAdvancedTools }
+                .padding(vertical = 8.dp, horizontal = 4.dp)
+                .testTag("profile_toggle_advanced_tools"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Outlined.Terminal, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Advanced & Developer Tools", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                  text = "Command Center, Workflows & AI Diagnostics (${state.aiOperatingMode.label})",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Icon(
+                imageVector = if (showAdvancedTools) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (showAdvancedTools) "Collapse advanced tools" else "Expand advanced tools",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-            OutlinedButton(
-              onClick = { showDeveloperAiStatus = true },
-              modifier = Modifier.testTag("profile_developer_ai_status_button"),
-            ) {
-              Text("Inspect")
+
+            ZestoryCollapsibleSection(visible = showAdvancedTools) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ProfileMenuRow(
+                  icon = Icons.Outlined.Terminal,
+                  title = "Global Command Center",
+                  subtitle = "Quick actions & navigation",
+                  testTag = "profile_open_command_center_button",
+                  onClick = onOpenCommandCenter,
+                )
+                ProfileMenuRow(
+                  icon = Icons.Outlined.Tune,
+                  title = "Workflow Monitor",
+                  subtitle = "Inspect multi-step kitchen jobs",
+                  testTag = "profile_open_workflow_monitor_button",
+                  onClick = onOpenWorkflowMonitor,
+                )
+                ProfileMenuRow(
+                  icon = Icons.Outlined.CloudSync,
+                  title = "Background Activity",
+                  subtitle = "Sync & worker task queue",
+                  testTag = "profile_open_background_activity_button",
+                  onClick = onOpenBackgroundActivity,
+                )
+                ProfileMenuRow(
+                  icon = Icons.Outlined.AutoAwesome,
+                  title = "AI Engine & Provider Status",
+                  subtitle = "Mode: ${state.aiOperatingMode.label}",
+                  testTag = "profile_developer_ai_status_button",
+                  onClick = { showDeveloperAiStatus = true },
+                )
+              }
             }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+              text = "${AppConfig.APP_NAME} v${AppConfig.APP_VERSION} • ${AppConfig.APP_TAGLINE}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
           }
         }
       }
     }
+
+    ZestoryScrollToTopButton(
+      listState = listState,
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = 18.dp, bottom = 18.dp),
+    )
   }
 
   if (showDeveloperAiStatus) {
@@ -719,37 +859,62 @@ fun ProfileScreen(
       },
     )
   }
+}
 
-  if (showRegisterDialog) {
-    var regName by remember { mutableStateOf(state.preferences.preferredName) }
-    var regEmail by remember { mutableStateOf(state.preferences.accountEmail.orEmpty()) }
-    AlertDialog(
-      onDismissRequest = { showRegisterDialog = false },
-      title = { Text("Optional Local Member Profile") },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text(
-            text = "Staying in Guest Mode is always supported. Adding a name and optional email labels your contributions when collaborating in households.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          OutlinedTextField(value = regName, onValueChange = { regName = it }, label = { Text("Display Name") }, singleLine = true)
-          OutlinedTextField(value = regEmail, onValueChange = { regEmail = it }, label = { Text("Email (stored locally)") }, singleLine = true)
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            viewModel.registerLocalAccount(regName, regEmail)
-            showRegisterDialog = false
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen),
-          modifier = Modifier.testTag("profile_confirm_register_button"),
-        ) { Text("Save Profile") }
-      },
-      dismissButton = {
-        TextButton(onClick = { showRegisterDialog = false }) { Text("Keep Guest Mode") }
-      },
-    )
+@Composable
+private fun ProfileMenuRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  testTag: String,
+  onClick: () -> Unit,
+  iconTint: Color = ZestoryForestGreen,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  Surface(
+    onClick = onClick,
+    interactionSource = interaction,
+    shape = RoundedCornerShape(12.dp),
+    color = Color.Transparent,
+    modifier = Modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .zestoryPressScale(interaction, pressedScale = 0.985f)
+      .testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 8.dp, horizontal = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = iconTint,
+        modifier = Modifier.size(22.dp),
+      )
+      Spacer(Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.bodyLarge,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
   }
 }

@@ -222,9 +222,15 @@ class RecipeDetailViewModel(
     }.orEmpty()
     val checksMap = checks.associateBy { it.ingredient.id }
 
-    val scannedKeys = scanned.filter { it.isSelected }.map { IngredientIdentityResolver.normalizeKey(it.displayName) }.toSet()
+    val scannedKeys = scanned.filter { it.isSelected }.flatMap {
+      com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(
+        it.normalizedKey.ifBlank { it.displayName },
+      ) + com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(it.displayName)
+    }.toSet()
     val isIngredientAvailable: (RecipeIngredient) -> Boolean = { ing ->
-      val inScan = IngredientIdentityResolver.normalizeKey(ing.normalizedKey) in scannedKeys
+      val ingExpanded = com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(ing.normalizedKey) +
+        com.example.core.intelligence.LocalRecipeSearchEngine.expandTermWithSynonyms(ing.name)
+      val inScan = ingExpanded.any { it in scannedKeys }
       val checkMatch = checksMap[ing.id]?.matchStatus
       inScan || checkMatch == RecipeIngredientStockMatch.AVAILABLE_SUFFICIENT || checkMatch == RecipeIngredientStockMatch.AVAILABLE_UNKNOWN_OR_PARTIAL
     }

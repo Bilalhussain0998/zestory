@@ -10,6 +10,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,24 +28,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,6 +78,7 @@ import com.example.core.designsystem.theme.ZestoryWarmSurfaceVariant
 import com.example.core.designsystem.theme.ZestoryWarning
 import com.example.core.designsystem.theme.ZestoryWarningContainer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Tactile spring press scale applied cleanly on the GPU layer without affecting layout measurements
@@ -89,6 +100,173 @@ fun Modifier.zestoryPressScale(
   this.graphicsLayer {
     scaleX = scale
     scaleY = scale
+  }
+}
+
+/**
+ * Scroll-driven card reveal & depth interpolation bound to a vertical [LazyListState].
+ * Runs purely on the GPU [graphicsLayer] using [derivedStateOf] so scrolling stays 60fps.
+ * Keeps alpha >= 0.80f so TalkBack and Compose UI tests never view partially-visible cards as hidden.
+ */
+fun Modifier.zestoryScrollItemMotion(
+  listState: LazyListState,
+  itemKey: Any,
+): Modifier = composed {
+  val motion = LocalZestoryMotionConfig.current
+  if (motion.isReducedMotion || motion.mode == ZestoryMotionMode.SIMPLIFIED) {
+    return@composed this
+  }
+  val visibilityProgress by remember(listState, itemKey) {
+    derivedStateOf {
+      val layout = listState.layoutInfo
+      val itemInfo = layout.visibleItemsInfo.firstOrNull { it.key == itemKey }
+        ?: return@derivedStateOf 1f
+      val viewportHeight = (layout.viewportEndOffset - layout.viewportStartOffset).coerceAtLeast(1)
+      val distanceFromBottom = layout.viewportEndOffset - itemInfo.offset
+      val revealSpan = (viewportHeight * 0.28f).coerceAtLeast(120f)
+      (distanceFromBottom / revealSpan).coerceIn(0f, 1f)
+    }
+  }
+  val smoothProgress by animateFloatAsState(
+    targetValue = visibilityProgress,
+    animationSpec = motion.snappySpring(),
+    label = "zestoryScrollReveal",
+  )
+  this.graphicsLayer {
+    val p = smoothProgress.coerceIn(0f, 1f)
+    val scale = 0.96f + 0.04f * p
+    scaleX = scale
+    scaleY = scale
+    translationY = (1f - p) * 20f
+    alpha = 0.82f + 0.18f * p
+  }
+}
+
+/**
+ * Horizontal carousel card scroll motion: subtly emphasizes cards near the viewport focal zone
+ * and smoothly scales cards sliding in/out along the edges.
+ */
+fun Modifier.zestoryCarouselItemMotion(
+  rowState: LazyListState,
+  itemKey: Any,
+): Modifier = composed {
+  val motion = LocalZestoryMotionConfig.current
+  if (motion.isReducedMotion) {
+    return@composed this
+  }
+  val scaleTarget by remember(rowState, itemKey) {
+    derivedStateOf {
+      val layout = rowState.layoutInfo
+      val itemInfo = layout.visibleItemsInfo.firstOrNull { it.key == itemKey }
+        ?: return@derivedStateOf 1f
+      val viewportWidth = (layout.viewportEndOffset - layout.viewportStartOffset).coerceAtLeast(1)
+      val itemCenter = itemInfo.offset + itemInfo.size * 0.5f
+      val viewportCenter = layout.viewportStartOffset + viewportWidth * 0.44f
+      val normalizedDist = (kotlin.math.abs(itemCenter - viewportCenter) / (viewportWidth * 0.72f))
+        .coerceIn(0f, 1f)
+      1f - normalizedDist * 0.045f
+    }
+  }
+  val animatedScale by animateFloatAsState(
+    targetValue = scaleTarget,
+    animationSpec = motion.snappySpring(),
+    label = "zestoryCarouselScale",
+  )
+  this.graphicsLayer {
+    scaleX = animatedScale
+    scaleY = animatedScale
+  }
+}
+
+/**
+ * Scroll-linked parallax shift for hero photography when scrolling the top item off-screen.
+ */
+fun Modifier.zestoryParallaxHeader(
+  listState: LazyListState,
+  heroItemIndex: Int = 0,
+  factor: Float = 0.32f,
+  maxShiftPx: Float = 64f,
+): Modifier = composed {
+  val motion = LocalZestoryMotionConfig.current
+  if (!motion.allowParallax) {
+    return@composed this
+  }
+  val offsetPx by remember(listState, heroItemIndex) {
+    derivedStateOf {
+      if (listState.firstVisibleItemIndex > heroItemIndex) {
+        maxShiftPx
+      } else if (listState.firstVisibleItemIndex == heroItemIndex) {
+        (listState.firstVisibleItemScrollOffset * factor).coerceIn(0f, maxShiftPx)
+      } else {
+        0f
+      }
+    }
+  }
+  this.graphicsLayer {
+    translationY = offsetPx
+    val progress = (offsetPx / maxShiftPx).coerceIn(0f, 1f)
+    scaleX = 1f + 0.04f * progress
+    scaleY = 1f + 0.04f * progress
+  }
+}
+
+/**
+ * Animated floating quick-return button that glides into view once the user scrolls past the top fold.
+ */
+@Composable
+fun ZestoryScrollToTopButton(
+  listState: LazyListState,
+  modifier: Modifier = Modifier,
+  showAfterItemIndex: Int = 2,
+) {
+  val motion = LocalZestoryMotionConfig.current
+  val scope = rememberCoroutineScope()
+  val isVisible by remember(listState, showAfterItemIndex) {
+    derivedStateOf {
+      listState.firstVisibleItemIndex >= showAfterItemIndex ||
+        (listState.firstVisibleItemIndex == showAfterItemIndex - 1 && listState.firstVisibleItemScrollOffset > 360)
+    }
+  }
+
+  AnimatedVisibility(
+    visible = isVisible,
+    enter = if (motion.isReducedMotion) {
+      fadeIn(tween(0))
+    } else {
+      fadeIn(tween(motion.shortDurationMs)) + scaleIn(initialScale = 0.82f, animationSpec = motion.snappySpring())
+    },
+    exit = if (motion.isReducedMotion) {
+      fadeOut(tween(0))
+    } else {
+      fadeOut(tween(motion.shortDurationMs)) + scaleOut(targetScale = 0.82f)
+    },
+    modifier = modifier,
+  ) {
+    val interaction = remember { MutableInteractionSource() }
+    SmallFloatingActionButton(
+      onClick = {
+        scope.launch {
+          if (motion.isReducedMotion) {
+            listState.scrollToItem(0)
+          } else {
+            listState.animateScrollToItem(0)
+          }
+        }
+      },
+      containerColor = ZestoryForestGreen,
+      contentColor = Color.White,
+      shape = CircleShape,
+      interactionSource = interaction,
+      modifier = Modifier
+        .minimumInteractiveComponentSize()
+        .zestoryPressScale(interaction)
+        .testTag("zestory_scroll_top_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.KeyboardArrowUp,
+        contentDescription = "Scroll to top",
+      )
+    }
   }
 }
 
