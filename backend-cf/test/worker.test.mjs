@@ -952,3 +952,89 @@ test('OpenRouter vision strips <think> blocks, accepts ingredients alias + numer
   assert.equal(res.data.detections[1].confidenceClassification, 'NEEDS_CONFIRMATION');
   assert.equal(res.data.detections[1].confirmationRequired, true);
 });
+
+test('OpenRouter recipe race ignores extra noise around JSON, normalizes string steps, and falls back to openrouter/free on 400 system rejection', async () => {
+  const { req } = createTestHarness({
+    OPENROUTER_API_KEY: 'sk-or-v1-recipe-recovery',
+    OPENROUTER_RECIPE_MODEL: 'strict/gemma-no-system:free',
+    OPENROUTER_RECIPE_MODELS: 'strict/gemma-no-system:free,noisy/prefixed-json:free',
+  });
+
+  const seenCalls = [];
+  const recoveryFetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.endsWith('/api/v1/models')) {
+      return new Response(JSON.stringify({ data: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const body = JSON.parse(init.body);
+    seenCalls.push({ model: body.model, roles: body.messages.map((m) => m.role) });
+
+    if (body.model === 'strict/gemma-no-system:free') {
+      return new Response(JSON.stringify({ error: { message: 'Developer instruction is not enabled for this model' } }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (body.model === 'noisy/prefixed-json:free') {
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '[Note] Sorry I cannot help with {that} right now.' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    // Fallback to openrouter/free folds system role into user message and returns noisy prose + balanced JSON
+    assert.deepEqual(
+      body.messages.map((m) => m.role),
+      ['user'],
+    );
+    return new Response(
+      JSON.stringify({
+        model: 'openrouter/free',
+        choices: [
+          {
+            message: {
+              content:
+                'Here is a [quick] idea: {"tiny": true}\n' +
+                JSON.stringify({
+                  recipe: {
+                    name: 'Masala Egg Bhurji Toast',
+                    cuisine: 'Indian',
+                    prepMinutes: '5 mins',
+                    cookMinutes: '10',
+                    servings: 2,
+                    ingredients: ['2 Eggs', { name: 'Red Onion', quantity: 1, unit: 'small' }],
+                    steps: ['Whisk eggs with spices.', 'Scramble with onions and serve on toast.'],
+                  },
+                }) +
+                '\nEnjoy your meal! {bon_appetit}',
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const res = await req(
+    'POST',
+    '/api/v1/ai-gateway/recipes/generate',
+    { body: { requestedDishName: 'hi', availableIngredients: ['Eggs', 'Onion'] } },
+    { fetchImpl: recoveryFetch },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.data.winningModel, 'openrouter/free');
+  assert.equal(res.data.title, 'Masala Egg Bhurji Toast');
+  assert.equal(res.data.steps.length, 2);
+  assert.equal(res.data.steps[0].stepNumber, 1);
+  assert.equal(res.data.ingredients.length, 2);
+  assert.ok(seenCalls.some((c) => c.model === 'openrouter/free'));
+});
+

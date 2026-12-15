@@ -119,7 +119,6 @@ fun DiscoveryScreen(
     ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<com.example.core.ads.AdPlacement, com.example.core.ads.AdSlotUiState>()) })
     .collectAsStateWithLifecycle()
   val context = LocalContext.current
-  var showAiStudio by remember { mutableStateOf(false) }
   var showVoiceSheet by remember { mutableStateOf(false) }
   var showPhotoSheet by remember { mutableStateOf(false) }
   var showHistorySheet by remember { mutableStateOf(false) }
@@ -190,7 +189,7 @@ fun DiscoveryScreen(
                 modifier = Modifier
                   .zestoryPressScale(aiStudioInteraction)
                   .clip(RoundedCornerShape(50))
-                  .clickable(interactionSource = aiStudioInteraction, indication = androidx.compose.material3.ripple()) { showAiStudio = true }
+                  .clickable(interactionSource = aiStudioInteraction, indication = androidx.compose.material3.ripple()) { onOpenFullStudio() }
                   .testTag("discover_ai_studio_button"),
               ) {
                 Row(
@@ -201,13 +200,6 @@ fun DiscoveryScreen(
                   Spacer(Modifier.width(6.dp))
                   Text("AI Studio", style = MaterialTheme.typography.labelLarge, color = ZestoryForestGreenDeep)
                 }
-              }
-              TextButton(
-                onClick = onOpenFullStudio,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("discover_full_studio_button"),
-              ) {
-                Text("Create", style = MaterialTheme.typography.labelLarge, color = ZestoryForestGreen)
               }
             }
           }
@@ -843,28 +835,7 @@ fun DiscoveryScreen(
     )
   }
 
-  if (showAiStudio) {
-    AiRecipeStudioSheet(
-      operatingMode = state.aiState.operatingMode,
-      isGenerating = state.aiState.isGenerating,
-      aiStatusMessage = state.aiState.statusMessage,
-      generatedResult = state.aiState.generatedResult,
-      generatedProvenance = state.aiState.generatedProvenance,
-      commandPlan = state.aiState.commandPlan,
-      availableCuisines = state.availableCuisines,
-      onGenerate = { req -> viewModel.generateRecipe(req) },
-      onRegenerate = { req, goal -> viewModel.regenerateRecipe(req, goal) },
-      onCancelGeneration = { viewModel.cancelRecipeGeneration() },
-      onRunKitchenCommand = { cmd -> viewModel.runKitchenCommand(cmd) },
-      onConfirmCommandPlan = { plan -> viewModel.confirmKitchenCommandPlan(plan) },
-      onOpenGeneratedRecipe = { recipeId ->
-        showAiStudio = false
-        onOpenRecipeDetail(recipeId)
-      },
-      onOpenFullStudio = onOpenFullStudio,
-      onDismiss = { showAiStudio = false },
-    )
-  }
+
 
   if (showVoiceSheet) {
     VoiceSearchModalSheet(

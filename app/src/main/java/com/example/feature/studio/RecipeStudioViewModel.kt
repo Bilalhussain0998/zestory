@@ -76,6 +76,47 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class StudioChatRole {
+  USER,
+  CHEF,
+}
+
+data class StudioChatStarterPrompt(
+  val id: String,
+  val label: String,
+  val promptText: String,
+  val mode: RecipeGenerationMode,
+)
+
+data class StudioChatMessage(
+  val id: String,
+  val role: StudioChatRole,
+  val text: String,
+  val contextSummary: String? = null,
+  val modeUsed: RecipeGenerationMode? = null,
+  val generatedResult: GeneratedRecipeResult? = null,
+  val provenance: AiProvenance? = null,
+  val validationBreakdown: RecipeValidationBreakdown? = null,
+  val scalingReport: ServingScalingReport? = null,
+  val nutritionAnalysis: NutritionAnalysisResult? = null,
+  val visualVariants: List<RecipeVisualAsset> = emptyList(),
+  val threeDCapability: ThreeDPreviewCapability? = null,
+  val substitutions: List<SubstitutionOption> = emptyList(),
+  val isWelcome: Boolean = false,
+  val isError: Boolean = false,
+  val canRetry: Boolean = false,
+  val timestampMillis: Long = System.currentTimeMillis(),
+)
+
+private fun defaultWelcomeChatMessages(): List<StudioChatMessage> = listOf(
+  StudioChatMessage(
+    id = "chef_welcome",
+    role = StudioChatRole.CHEF,
+    text = "Hey! I'm your AI Chef. Tell me what you're craving or what ingredients you have, or tap a quick starter below — I'll create a full recipe with steps, nutrition, and an interactive 3D preview.",
+    isWelcome = true,
+  ),
+)
+
 data class StudioUiState(
   val aiOperatingMode: AiOperatingMode = AiOperatingMode.UNCONFIGURED,
   val userPreferences: UserPreferences = UserPreferences(),
@@ -87,6 +128,8 @@ data class StudioUiState(
   val manualIngredientInput: String = "",
   val structuredIngredients: List<StructuredIngredientUnderstanding> = emptyList(),
   val promptIdea: String = "",
+  val chatComposerText: String = "",
+  val chatMessages: List<StudioChatMessage> = defaultWelcomeChatMessages(),
   val selectedCuisine: String? = null,
   val selectedMealType: MealType? = null,
   val maxCookingMinutes: Int? = null,
@@ -241,10 +284,40 @@ class RecipeStudioViewModel(
           )
           val withStruct = next.copy(structuredIngredients = recomputeStructuredIngredients(next))
           if (workingRecipe != null) {
+            val valBreakdown = RecipeQualityValidator.validate(workingRecipe, cur.userPreferences.allergies, cur.userPreferences.strictDietaryTags)
+            val safetyReport = com.example.core.ai.engine.SafetyValidationEngine.validateRecipe(
+              recipe = workingRecipe,
+              allergies = cur.userPreferences.allergies,
+              strictDietaryTags = cur.userPreferences.strictDietaryTags,
+              flexibleDietaryTags = cur.userPreferences.flexibleDietaryTags,
+            )
+            val scaleReport = AdaptiveScalingEngine.scaleRecipe(workingRecipe, withStruct.servingCount)
+            val nutri = IngredientNutritionReferenceEngine.estimateFromIngredients(workingRecipe, withStruct.servingCount)
+            val restoredMsg = StudioChatMessage(
+              id = "restored_${workingRecipe.id}",
+              role = StudioChatRole.CHEF,
+              text = "Welcome back! Here is your saved studio dish — ask me to tweak it or start something new.",
+              generatedResult = GeneratedRecipeResult(
+                recipe = workingRecipe,
+                availableIngredientNames = emptyList(),
+                missingIngredientNames = emptyList(),
+                visualGuidance = com.example.core.ai.validation.VisualGuidanceSpec(
+                  heroPromptHint = workingRecipe.title,
+                  fallbackToCatalogImage = true,
+                ),
+                safetyReport = safetyReport,
+                promptId = "restored_draft",
+                promptVersion = "1",
+              ),
+              validationBreakdown = valBreakdown,
+              scalingReport = scaleReport,
+              nutritionAnalysis = nutri,
+            )
             withStruct.copy(
-              validationBreakdown = RecipeQualityValidator.validate(workingRecipe, cur.userPreferences.allergies, cur.userPreferences.strictDietaryTags),
-              scalingReport = AdaptiveScalingEngine.scaleRecipe(workingRecipe, withStruct.servingCount),
-              nutritionAnalysis = IngredientNutritionReferenceEngine.estimateFromIngredients(workingRecipe, withStruct.servingCount),
+              validationBreakdown = valBreakdown,
+              scalingReport = scaleReport,
+              nutritionAnalysis = nutri,
+              chatMessages = cur.chatMessages + restoredMsg,
             )
           } else withStruct
         }
@@ -377,14 +450,93 @@ class RecipeStudioViewModel(
     persistStudioDraft()
   }
 
+  fun setChatComposerText(text: String) {
+    _studioState.update { it.copy(chatComposerText = text) }
+  }
+
+  fun startNewChat() {
+    activeGenerationJob?.cancel()
+    _studioState.update { cur ->
+      cur.copy(
+        isGenerating = false,
+        activeAttemptId = null,
+        promptIdea = "",
+        chatComposerText = "",
+        generatedResult = null,
+        generatedProvenance = null,
+        validationBreakdown = null,
+        scalingReport = null,
+        nutritionAnalysis = null,
+        visualVariants = emptyList(),
+        threeDCapability = null,
+        substitutionSuggestions = emptyList(),
+        errorMessage = null,
+        canRetryLastFailure = false,
+        chatMessages = defaultWelcomeChatMessages(),
+        statusMessage = "Started a fresh AI Chef conversation.",
+      )
+    }
+  }
+
+  fun starterPromptsForCurrentKitchen(): List<StudioChatStarterPrompt> {
+    val s = _studioState.value
+    val stockSample = (s.selectedIngredients.toList() + s.inventoryIngredientNames).distinct().take(3)
+    val stockPrompt = if (stockSample.isNotEmpty()) {
+      "Create a tasty recipe using ${stockSample.joinToString(", ")}"
+    } else {
+      "Create a balanced meal using common kitchen staples"
+    }
+    val leftoverPrompt = if (s.leftoverIngredientNames.isNotEmpty()) {
+      "Rescue my leftovers (${s.leftoverIngredientNames.take(2).joinToString(", ")}) in under 20 mins"
+    } else {
+      "Make a quick 20-minute dinner with minimal cleanup"
+    }
+    return listOf(
+      StudioChatStarterPrompt(
+        id = "starter_fridge",
+        label = if (stockSample.isNotEmpty()) "Cook with my kitchen (${stockSample.size})" else "Cook with staples",
+        promptText = stockPrompt,
+        mode = RecipeGenerationMode.USE_WHAT_I_HAVE,
+      ),
+      StudioChatStarterPrompt(
+        id = "starter_leftover",
+        label = if (s.leftoverIngredientNames.isNotEmpty()) "Rescue leftovers" else "Quick 20m meal",
+        promptText = leftoverPrompt,
+        mode = if (s.leftoverIngredientNames.isNotEmpty()) RecipeGenerationMode.LEFTOVER_RESCUE else RecipeGenerationMode.QUICK,
+      ),
+      StudioChatStarterPrompt(
+        id = "starter_protein",
+        label = "Healthy / high-protein",
+        promptText = "Make a high-protein healthy dinner bowl with bold flavors",
+        mode = RecipeGenerationMode.DIETARY_SPECIFIC,
+      ),
+      StudioChatStarterPrompt(
+        id = "starter_budget",
+        label = "Budget comfort meal",
+        promptText = "Suggest a cozy budget-friendly one-pot dish",
+        mode = RecipeGenerationMode.BUDGET_AWARE,
+      ),
+    )
+  }
+
   fun setServingCount(servings: Int) {
     val safe = servings.coerceIn(1, 24)
     _studioState.update { cur ->
       val rec = cur.generatedResult?.recipe
+      val nextScaling = rec?.let { AdaptiveScalingEngine.scaleRecipe(it, safe) }
+      val nextNutrition = rec?.let { IngredientNutritionReferenceEngine.estimateFromIngredients(it, safe) }
+      val updatedMessages = if (rec != null) {
+        cur.chatMessages.map { msg ->
+          if (msg.generatedResult?.recipe?.id == rec.id) {
+            msg.copy(scalingReport = nextScaling, nutritionAnalysis = nextNutrition)
+          } else msg
+        }
+      } else cur.chatMessages
       cur.copy(
         servingCount = safe,
-        scalingReport = rec?.let { AdaptiveScalingEngine.scaleRecipe(it, safe) },
-        nutritionAnalysis = rec?.let { IngredientNutritionReferenceEngine.estimateFromIngredients(it, safe) },
+        scalingReport = nextScaling,
+        nutritionAnalysis = nextNutrition,
+        chatMessages = updatedMessages,
       )
     }
     persistStudioDraft()
@@ -398,7 +550,118 @@ class RecipeStudioViewModel(
     persistStudioDraft()
   }
 
+  private fun inferModeAndTimeFromPrompt(
+    prompt: String,
+    currentMode: RecipeGenerationMode,
+    currentMaxMinutes: Int?,
+  ): Pair<RecipeGenerationMode, Int?> {
+    val lower = prompt.lowercase()
+    val inferredMode = when {
+      "leftover" in lower || "bache" in lower || "bacha" in lower -> RecipeGenerationMode.LEFTOVER_RESCUE
+      "protein" in lower || "healthy" in lower || "vegan" in lower || "keto" in lower -> RecipeGenerationMode.DIETARY_SPECIFIC
+      "budget" in lower || "cheap" in lower || "inexpensive" in lower || "sasta" in lower -> RecipeGenerationMode.BUDGET_AWARE
+      "quick" in lower || "fast" in lower || "jhatpat" in lower || "15 min" in lower || "20 min" in lower || "easy" in lower -> RecipeGenerationMode.QUICK
+      "creative" in lower || "surprise" in lower || "chef" in lower -> RecipeGenerationMode.CREATIVE
+      "fridge" in lower || "pantry" in lower || "what i have" in lower || "mere paas" in lower || "using " in lower -> RecipeGenerationMode.USE_WHAT_I_HAVE
+      prompt.isNotBlank() && currentMode == RecipeGenerationMode.USE_WHAT_I_HAVE && "," !in prompt -> RecipeGenerationMode.SPECIFIC_DISH
+      else -> currentMode
+    }
+    val inferredMaxMins = when {
+      "10 min" in lower || "10m" in lower -> 10
+      "15 min" in lower || "15m" in lower -> 15
+      "20 min" in lower || "20m" in lower -> 20
+      "25 min" in lower || "25m" in lower -> 25
+      "30 min" in lower || "30m" in lower -> 30
+      else -> currentMaxMinutes
+    }
+    return inferredMode to inferredMaxMins
+  }
+
+  fun sendChatMessage(
+    rawText: String? = null,
+    overrideMode: RecipeGenerationMode? = null,
+    regenerationGoal: RecipeRegenerationGoal? = null,
+  ) {
+    val current = _studioState.value
+    val typedText = (rawText ?: current.chatComposerText).trim()
+    val effectivePrompt = when {
+      typedText.isNotBlank() -> typedText
+      regenerationGoal != null -> current.promptIdea
+      current.promptIdea.isNotBlank() -> current.promptIdea
+      else -> ""
+    }
+
+    val (inferredMode, inferredMaxMins) = if (overrideMode != null) {
+      overrideMode to current.maxCookingMinutes
+    } else if (typedText.isNotBlank() && regenerationGoal == null) {
+      inferModeAndTimeFromPrompt(typedText, current.selectedMode, current.maxCookingMinutes)
+    } else {
+      current.selectedMode to current.maxCookingMinutes
+    }
+
+    val userBubbleText = when {
+      regenerationGoal != null && typedText.isBlank() -> "Refine dish: ${regenerationGoal.label}"
+      typedText.isNotBlank() -> typedText
+      current.structuredIngredients.isNotEmpty() ->
+        "Create a ${inferredMode.label.lowercase()} recipe using ${current.structuredIngredients.take(4).joinToString(", ") { it.displayName }}"
+      else -> "Surprise me with a ${inferredMode.label.lowercase()} recipe"
+    }
+
+    val userContextParts = buildList {
+      add(inferredMode.label)
+      val ingCount = current.structuredIngredients.size.coerceAtLeast(current.selectedIngredients.size)
+      if (ingCount > 0) add("$ingCount kitchen items")
+      add("${current.servingCount} serv")
+      inferredMaxMins?.let { add("≤${it}m") }
+      current.selectedCuisine?.let { add(it) }
+    }
+
+    val userMessage = StudioChatMessage(
+      id = "user_${System.currentTimeMillis()}",
+      role = StudioChatRole.USER,
+      text = userBubbleText,
+      contextSummary = userContextParts.joinToString(" • "),
+      modeUsed = inferredMode,
+    )
+
+    _studioState.update { st ->
+      st.copy(
+        selectedMode = inferredMode,
+        maxCookingMinutes = inferredMaxMins,
+        promptIdea = if (regenerationGoal == null && effectivePrompt.isNotBlank()) effectivePrompt else st.promptIdea,
+        chatComposerText = if (rawText == null) "" else st.chatComposerText,
+        chatMessages = st.chatMessages + userMessage,
+      )
+    }
+
+    executeRecipeGeneration(regenerationGoal = regenerationGoal)
+  }
+
   fun generateRecipe(regenerationGoal: RecipeRegenerationGoal? = null) {
+    val s = _studioState.value
+    val hasRecentUserPrompt = s.chatMessages.lastOrNull()?.role == StudioChatRole.USER
+    if (!hasRecentUserPrompt) {
+      val label = if (regenerationGoal != null) {
+        "Refine dish: ${regenerationGoal.label}"
+      } else {
+        s.promptIdea.ifBlank {
+          val sample = s.structuredIngredients.take(3).joinToString(", ") { it.displayName }
+          if (sample.isNotBlank()) "Cook with $sample" else "Create ${s.selectedMode.label} recipe"
+        }
+      }
+      val userMsg = StudioChatMessage(
+        id = "user_${System.currentTimeMillis()}",
+        role = StudioChatRole.USER,
+        text = label,
+        contextSummary = "${s.selectedMode.label} • ${s.servingCount} serv",
+        modeUsed = s.selectedMode,
+      )
+      _studioState.update { it.copy(chatMessages = it.chatMessages + userMsg) }
+    }
+    executeRecipeGeneration(regenerationGoal = regenerationGoal)
+  }
+
+  private fun executeRecipeGeneration(regenerationGoal: RecipeRegenerationGoal? = null) {
     val s = _studioState.value
     val prefs = s.userPreferences
     val allIngredientNames = s.structuredIngredients.map { it.displayName }.ifEmpty { s.selectedIngredients.toList() }
@@ -428,118 +691,225 @@ class RecipeStudioViewModel(
     val attemptId = "gen_${System.currentTimeMillis()}"
     activeGenerationJob?.cancel()
     activeGenerationJob = viewModelScope.launch {
-      _studioState.update {
-        it.copy(
-          isGenerating = true,
-          activeAttemptId = attemptId,
-          errorMessage = null,
-          statusMessage = "Generating structured recipe (${s.selectedMode.label})...",
-          canRetryLastFailure = false,
-        )
-      }
-      culinaryStudioRepository.recordGenerationAttempt(
-        attemptId = attemptId,
-        modeLabel = s.selectedMode.label,
-        promptSummary = s.promptIdea.ifBlank { allIngredientNames.take(3).joinToString(", ").ifBlank { s.selectedMode.label } },
-        status = GenerationAttemptStatus.PENDING,
-      )
-
-      when (val res = aiGateway.generateRecipe(request)) {
-        is AiResult.Success -> {
-          val baseRecipe = res.data.recipe.copy(
-            provenanceType = RecipeProvenanceType.AI_GENERATED,
-            sourceAttribution = "${res.provenance.label} • ${s.selectedMode.label}",
+      try {
+        _studioState.update {
+          it.copy(
+            isGenerating = true,
+            activeAttemptId = attemptId,
+            errorMessage = null,
+            statusMessage = "Chef is crafting your ${s.selectedMode.label.lowercase()} recipe...",
+            canRetryLastFailure = false,
           )
-          val recipe = foodVisualizationProvider?.assignVisualizationMetadataForAiRecipe(baseRecipe) ?: baseRecipe
-          val enrichedResult = res.data.copy(recipe = recipe)
-          recipeRepository.registerGeneratedOrEditedRecipe(recipe)
-          val breakdown = RecipeQualityValidator.validate(
-            recipe = recipe,
-            allergies = prefs.allergies,
-            strictDietaryTags = prefs.strictDietaryTags,
-            excludedEquipment = s.excludedEquipment,
-          )
-          val scaling = AdaptiveScalingEngine.scaleRecipe(recipe, s.servingCount)
-          val nutrition = IngredientNutritionReferenceEngine.estimateFromIngredients(recipe, s.servingCount)
-          val visuals = culinaryStudioRepository.getCachedOrBuildVisualVariants(
-            recipe = recipe,
-            isAiVisualAvailable = res.provenance == AiProvenance.REAL_PROVIDER || res.provenance.isSimulatedDemo,
-          )
-          val capability = VisualAssetManager.resolveThreeDCapability(getApplication(), recipe)
-          val subResp = if (recipe.ingredients.isNotEmpty()) {
-            val targetIng = enrichedResult.missingIngredientNames.firstOrNull()?.let { miss ->
-              recipe.ingredients.firstOrNull { it.name.equals(miss, ignoreCase = true) }
-            } ?: recipe.ingredients.first()
-            when (val sr = aiGateway.suggestSubstitutions(
-              SubstitutionRequest(
-                originalIngredient = targetIng.name,
-                requiredQuantity = targetIng.baseQuantity,
-                unit = targetIng.unit,
-                recipeTitle = recipe.title,
-                cookingMethod = s.selectedEquipment.firstOrNull() ?: "Stovetop",
-                userInventory = s.inventoryIngredientNames,
-                allergies = prefs.allergies,
-                strictDietaryTags = prefs.strictDietaryTags,
-              ),
-            )) {
-              is AiResult.Success -> sr.data
-              else -> emptyList()
-            }
-          } else emptyList()
-
+        }
+        runCatching {
           culinaryStudioRepository.recordGenerationAttempt(
             attemptId = attemptId,
             modeLabel = s.selectedMode.label,
-            promptSummary = recipe.title,
-            status = GenerationAttemptStatus.SUCCEEDED,
-            resultRecipe = recipe,
+            promptSummary = s.promptIdea.ifBlank { allIngredientNames.take(3).joinToString(", ").ifBlank { s.selectedMode.label } },
+            status = GenerationAttemptStatus.PENDING,
           )
-          persistStudioDraft(recipe)
-          personalizationRepository.recordBehavioralSignal(
-            signalType = BehavioralSignalType.RECIPE_VIEWED,
-            targetKey = recipe.id,
-            targetLabel = recipe.title,
-            cuisine = recipe.cuisine,
-            mealType = recipe.mealType,
-            durationMinutes = recipe.totalMinutes,
-            privacySettings = prefs.privacyAndLearningSettings,
-          )
-          _studioState.update {
-            it.copy(
-              isGenerating = false,
-              activeAttemptId = null,
+        }
+
+        when (val res = aiGateway.generateRecipe(request)) {
+          is AiResult.Success -> {
+            val baseRecipe = res.data.recipe.copy(
+              provenanceType = RecipeProvenanceType.AI_GENERATED,
+              sourceAttribution = "${res.provenance.label} • ${s.selectedMode.label}",
+            )
+            val recipe = runCatching {
+              foodVisualizationProvider?.assignVisualizationMetadataForAiRecipe(baseRecipe)
+            }.getOrNull() ?: baseRecipe
+
+            // Compute accurate available vs missing ingredients against user's kitchen stock
+            val ownedKeys = (allIngredientNames + s.inventoryIngredientNames + s.leftoverIngredientNames)
+              .map { IngredientIntelligenceEngine.canonicalKey(it) }
+              .filter { it.isNotBlank() }
+              .toSet()
+            val (computedAvail, computedMissing) = if (res.data.availableIngredientNames.isEmpty() && ownedKeys.isNotEmpty()) {
+              val avail = mutableListOf<String>()
+              val miss = mutableListOf<String>()
+              recipe.ingredients.forEach { ing ->
+                val ingKey = IngredientIntelligenceEngine.canonicalKey(ing.name).ifBlank { ing.normalizedKey }
+                if (ingKey in ownedKeys || ownedKeys.any { it in ingKey || ingKey in it }) {
+                  avail.add(ing.name)
+                } else {
+                  miss.add(ing.name)
+                }
+              }
+              avail to miss
+            } else {
+              res.data.availableIngredientNames to res.data.missingIngredientNames
+            }
+
+            val enrichedResult = res.data.copy(
+              recipe = recipe,
+              availableIngredientNames = computedAvail,
+              missingIngredientNames = computedMissing,
+            )
+            recipeRepository.registerGeneratedOrEditedRecipe(recipe)
+            val breakdown = RecipeQualityValidator.validate(
+              recipe = recipe,
+              allergies = prefs.allergies,
+              strictDietaryTags = prefs.strictDietaryTags,
+              excludedEquipment = s.excludedEquipment,
+            )
+            val scaling = AdaptiveScalingEngine.scaleRecipe(recipe, s.servingCount)
+            val nutrition = IngredientNutritionReferenceEngine.estimateFromIngredients(recipe, s.servingCount)
+            val visuals = runCatching {
+              culinaryStudioRepository.getCachedOrBuildVisualVariants(
+                recipe = recipe,
+                isAiVisualAvailable = res.provenance == AiProvenance.REAL_PROVIDER || res.provenance.isSimulatedDemo,
+              )
+            }.getOrDefault(emptyList())
+            val capability = VisualAssetManager.resolveThreeDCapability(getApplication(), recipe)
+
+            runCatching {
+              culinaryStudioRepository.recordGenerationAttempt(
+                attemptId = attemptId,
+                modeLabel = s.selectedMode.label,
+                promptSummary = recipe.title,
+                status = GenerationAttemptStatus.SUCCEEDED,
+                resultRecipe = recipe,
+              )
+              persistStudioDraft(recipe)
+              personalizationRepository.recordBehavioralSignal(
+                signalType = BehavioralSignalType.RECIPE_VIEWED,
+                targetKey = recipe.id,
+                targetLabel = recipe.title,
+                cuisine = recipe.cuisine,
+                mealType = recipe.mealType,
+                durationMinutes = recipe.totalMinutes,
+                privacySettings = prefs.privacyAndLearningSettings,
+              )
+            }
+
+            val chefMessageId = "chef_$attemptId"
+            val chefReplyMessage = StudioChatMessage(
+              id = chefMessageId,
+              role = StudioChatRole.CHEF,
+              text = buildString {
+                append("Here's a ${recipe.cuisine} dish ready in ${recipe.totalMinutes} mins for ${s.servingCount} servings.")
+                if (enrichedResult.missingIngredientNames.isEmpty()) {
+                  append(" You already have all the key ingredients!")
+                } else {
+                  append(" Missing ${enrichedResult.missingIngredientNames.size} item(s) — tap a tweak chip below to adjust.")
+                }
+              },
+              modeUsed = s.selectedMode,
               generatedResult = enrichedResult,
-              generatedProvenance = res.provenance,
+              provenance = res.provenance,
               validationBreakdown = breakdown,
               scalingReport = scaling,
               nutritionAnalysis = nutrition,
               visualVariants = visuals,
               threeDCapability = capability,
-              substitutionSuggestions = subResp,
-              statusMessage = "${res.provenance.label}: Created \"${recipe.title}\"",
-              errorMessage = null,
+              substitutions = emptyList(),
             )
+            _studioState.update {
+              it.copy(
+                isGenerating = false,
+                activeAttemptId = null,
+                generatedResult = enrichedResult,
+                generatedProvenance = res.provenance,
+                validationBreakdown = breakdown,
+                scalingReport = scaling,
+                nutritionAnalysis = nutrition,
+                visualVariants = visuals,
+                threeDCapability = capability,
+                substitutionSuggestions = emptyList(),
+                chatMessages = it.chatMessages + chefReplyMessage,
+                statusMessage = "Created \"${recipe.title}\"",
+                errorMessage = null,
+              )
+            }
+
+            // Enrich missing-ingredient substitutions asynchronously without blocking the chat reply
+            val targetMissingName = enrichedResult.missingIngredientNames.firstOrNull()
+            if (targetMissingName != null && recipe.ingredients.isNotEmpty()) {
+              val targetIng = recipe.ingredients.firstOrNull { it.name.equals(targetMissingName, ignoreCase = true) }
+                ?: recipe.ingredients.first()
+              launch {
+                val sr = runCatching {
+                  aiGateway.suggestSubstitutions(
+                    SubstitutionRequest(
+                      originalIngredient = targetIng.name,
+                      requiredQuantity = targetIng.baseQuantity,
+                      unit = targetIng.unit,
+                      recipeTitle = recipe.title,
+                      cookingMethod = s.selectedEquipment.firstOrNull() ?: "Stovetop",
+                      userInventory = s.inventoryIngredientNames,
+                      allergies = prefs.allergies,
+                      strictDietaryTags = prefs.strictDietaryTags,
+                    ),
+                  )
+                }.getOrNull()
+                if (sr is AiResult.Success && sr.data.isNotEmpty()) {
+                  _studioState.update { cur ->
+                    cur.copy(
+                      substitutionSuggestions = sr.data,
+                      chatMessages = cur.chatMessages.map { m ->
+                        if (m.id == chefMessageId) m.copy(substitutions = sr.data) else m
+                      },
+                    )
+                  }
+                }
+              }
+            }
+          }
+          is AiResult.Failure -> {
+            val status = if (res.failure is AiFailure.Cancelled) GenerationAttemptStatus.CANCELLED else GenerationAttemptStatus.FAILED
+            val canRetry = res.failure.isRetryable || res.failure is AiFailure.NotConfigured
+            runCatching {
+              culinaryStudioRepository.recordGenerationAttempt(
+                attemptId = attemptId,
+                modeLabel = s.selectedMode.label,
+                promptSummary = s.promptIdea.ifBlank { s.selectedMode.label },
+                status = status,
+                errorMessage = res.failure.message,
+                partialRecoveryHint = "Your ingredients & prompt remain safely preserved offline. Tap Retry or try another prompt.",
+              )
+            }
+            val errorChatBubble = StudioChatMessage(
+              id = "chef_err_$attemptId",
+              role = StudioChatRole.CHEF,
+              text = res.failure.message,
+              isError = res.failure !is AiFailure.Cancelled,
+              canRetry = canRetry,
+            )
+            _studioState.update {
+              it.copy(
+                isGenerating = false,
+                activeAttemptId = null,
+                errorMessage = res.failure.message,
+                chatMessages = if (res.failure is AiFailure.Cancelled) it.chatMessages else it.chatMessages + errorChatBubble,
+                statusMessage = "Inputs preserved in offline draft.",
+                canRetryLastFailure = canRetry,
+              )
+            }
           }
         }
-        is AiResult.Failure -> {
-          val status = if (res.failure is AiFailure.Cancelled) GenerationAttemptStatus.CANCELLED else GenerationAttemptStatus.FAILED
-          culinaryStudioRepository.recordGenerationAttempt(
-            attemptId = attemptId,
-            modeLabel = s.selectedMode.label,
-            promptSummary = s.promptIdea.ifBlank { s.selectedMode.label },
-            status = status,
-            errorMessage = res.failure.message,
-            partialRecoveryHint = "Your ingredients & prompt remain safely preserved offline. Tap Retry or switch to Demo Mode.",
+      } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+      } catch (t: Throwable) {
+        val msg = com.example.core.security.SensitiveLogSanitizer.sanitizeDetail(
+          t.localizedMessage ?: "Something went wrong while crafting your recipe.",
+          180,
+        )
+        val errBubble = StudioChatMessage(
+          id = "chef_err_$attemptId",
+          role = StudioChatRole.CHEF,
+          text = msg,
+          isError = true,
+          canRetry = true,
+        )
+        _studioState.update {
+          it.copy(
+            isGenerating = false,
+            activeAttemptId = null,
+            errorMessage = msg,
+            chatMessages = it.chatMessages + errBubble,
+            canRetryLastFailure = true,
           )
-          _studioState.update {
-            it.copy(
-              isGenerating = false,
-              activeAttemptId = null,
-              errorMessage = res.failure.message,
-              statusMessage = "Inputs preserved in offline draft.",
-              canRetryLastFailure = res.failure.isRetryable || res.failure is AiFailure.NotConfigured,
-            )
-          }
         }
       }
     }
@@ -567,7 +937,7 @@ class RecipeStudioViewModel(
   }
 
   fun retryFailedGeneration() {
-    generateRecipe()
+    executeRecipeGeneration()
   }
 
   fun regenerateStudioVisuals() {
@@ -578,12 +948,17 @@ class RecipeStudioViewModel(
         isAiVisualAvailable = _studioState.value.aiOperatingMode != AiOperatingMode.UNCONFIGURED,
         forceRegenerate = true,
       )
-      _studioState.update { it.copy(visualVariants = visuals, statusMessage = "Visual variants refreshed.") }
+      _studioState.update { st ->
+        val updatedMessages = st.chatMessages.map { msg ->
+          if (msg.generatedResult?.recipe?.id == recipe.id) msg.copy(visualVariants = visuals) else msg
+        }
+        st.copy(visualVariants = visuals, chatMessages = updatedMessages, statusMessage = "Visual variants refreshed.")
+      }
     }
   }
 
-  fun saveGeneratedRecipeToCollection() {
-    val recipe = _studioState.value.generatedResult?.recipe ?: return
+  fun saveGeneratedRecipeToCollection(targetRecipe: Recipe? = _studioState.value.generatedResult?.recipe) {
+    val recipe = targetRecipe ?: return
     viewModelScope.launch {
       val saved = culinaryStudioRepository.saveCreatedOrUpdatedRecipe(
         recipe = recipe.copy(defaultServings = _studioState.value.servingCount),
@@ -593,15 +968,20 @@ class RecipeStudioViewModel(
       )
       _studioState.update {
         it.copy(
-          generatedResult = it.generatedResult?.copy(recipe = saved),
+          generatedResult = if (it.generatedResult?.recipe?.id == recipe.id) it.generatedResult.copy(recipe = saved) else it.generatedResult,
+          chatMessages = it.chatMessages.map { msg ->
+            if (msg.generatedResult?.recipe?.id == recipe.id) {
+              msg.copy(generatedResult = msg.generatedResult.copy(recipe = saved))
+            } else msg
+          },
           statusMessage = "Saved \"${saved.title}\" to Saved Recipes.",
         )
       }
     }
   }
 
-  fun addMissingToShoppingList() {
-    val res = _studioState.value.generatedResult ?: return
+  fun addMissingToShoppingList(targetResult: GeneratedRecipeResult? = _studioState.value.generatedResult) {
+    val res = targetResult ?: return
     val factor = _studioState.value.servingCount.toDouble() / res.recipe.defaultServings.coerceAtLeast(1)
     val missingIngs = res.recipe.ingredients.filter { it.name in res.missingIngredientNames }
       .ifEmpty { res.recipe.ingredients.filterNot { it.isOptional } }
@@ -615,8 +995,8 @@ class RecipeStudioViewModel(
     }
   }
 
-  fun scheduleGeneratedRecipeToday() {
-    val recipe = _studioState.value.generatedResult?.recipe ?: return
+  fun scheduleGeneratedRecipeToday(targetRecipe: Recipe? = _studioState.value.generatedResult?.recipe) {
+    val recipe = targetRecipe ?: return
     viewModelScope.launch {
       val saved = culinaryStudioRepository.saveCreatedOrUpdatedRecipe(recipe, saveToBookmarkedSavedList = true)
       planningRepository.scheduleMeal(

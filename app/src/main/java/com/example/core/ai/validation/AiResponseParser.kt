@@ -52,7 +52,7 @@ object AiResponseParser {
     if (rawJson.isBlank()) {
       return AiResult.Failure(AiFailure.InvalidResponse("AI provider returned an empty response."))
     }
-    val parsedMap = runCatching { mapAdapter.fromJson(cleanJsonPayload(rawJson)) }.getOrNull()
+    val topMap = runCatching { mapAdapter.fromJson(cleanJsonPayload(rawJson)) }.getOrNull()
       ?: return AiResult.Failure(
         AiFailure.InvalidResponse(
           message = "Unable to parse AI recipe JSON payload (malformed or truncated output).",
@@ -60,63 +60,149 @@ object AiResponseParser {
         ),
       )
 
-    val id = (parsedMap["id"] as? String)?.trim().orEmpty()
-    val title = (parsedMap["title"] as? String)?.trim().orEmpty()
+    val parsedMap: Map<String, Any?> = run {
+      val nested = (topMap["recipe"] as? Map<*, *>)
+        ?: (topMap["data"] as? Map<*, *>)
+        ?: (topMap["result"] as? Map<*, *>)
+      if (topMap["title"] == null && nested != null) {
+        nested.entries.mapNotNull { (k, v) -> (k as? String)?.let { it to v } }.toMap()
+      } else {
+        topMap
+      }
+    }
+
+    fun parseIntFlexible(value: Any?): Int? = when (value) {
+      is Number -> value.toInt()
+      is String -> Regex("""\d+""").find(value)?.value?.toIntOrNull()
+      else -> null
+    }
+
+    fun parseDoubleFlexible(value: Any?): Double? = when (value) {
+      is Number -> value.toDouble()
+      is String -> {
+        val trimmed = value.trim()
+        trimmed.toDoubleOrNull() ?: Regex("""^(\d+)\s*/\s*(\d+)$""").find(trimmed)?.let { m ->
+          val num = m.groupValues[1].toDoubleOrNull()
+          val den = m.groupValues[2].toDoubleOrNull()
+          if (num != null && den != null && den != 0.0) num / den else null
+        } ?: Regex("""\d+(?:\.\d+)?""").find(trimmed)?.value?.toDoubleOrNull()
+      }
+      else -> null
+    }
+
+    val title = listOf("title", "name", "recipeName")
+      .firstNotNullOfOrNull { k -> (parsedMap[k] as? String)?.trim()?.takeIf { it.isNotBlank() } }
+      .orEmpty()
+    val rawIngredients = listOf("ingredients", "ingredientList")
+      .firstNotNullOfOrNull { k -> parsedMap[k] as? List<*> }
+    val rawSteps = listOf("steps", "instructions", "directions")
+      .firstNotNullOfOrNull { k -> parsedMap[k] as? List<*> }
+    if (title.isBlank() || rawIngredients.isNullOrEmpty() || rawSteps.isNullOrEmpty()) {
+      return AiResult.Failure(
+        AiFailure.InvalidResponse(
+          message = "AI recipe response is missing required fields.",
+          rawIssues = listOf("title, ingredients, and steps are required"),
+        ),
+      )
+    }
+
+    val id = (parsedMap["id"] as? String)?.trim()?.takeIf { it.isNotBlank() }
+      ?: "ai_rec_${System.currentTimeMillis()}"
     val subtitle = (parsedMap["description"] as? String)?.trim()
       ?: (parsedMap["subtitle"] as? String)?.trim().orEmpty()
     val cuisine = (parsedMap["cuisine"] as? String)?.trim().orEmpty().ifBlank { "Global" }
     val mealType = parseMealType(parsedMap["mealType"] as? String)
     val difficulty = parseDifficulty(parsedMap["difficulty"] as? String)
-    val prepMinutes = (parsedMap["prepMinutes"] as? Number)?.toInt() ?: -1
-    val cookMinutes = (parsedMap["cookMinutes"] as? Number)?.toInt() ?: -1
-    val servings = (parsedMap["servingCount"] as? Number)?.toInt() ?: -1
-
-    val rawIngredients = parsedMap["ingredients"] as? List<*>
-    val rawSteps = parsedMap["steps"] as? List<*>
-    if (title.isBlank() || id.isBlank() || rawIngredients.isNullOrEmpty() || rawSteps.isNullOrEmpty() || prepMinutes < 0 || cookMinutes < 0 || servings <= 0) {
-      return AiResult.Failure(
-        AiFailure.InvalidResponse(
-          message = "AI recipe response is missing required fields.",
-          rawIssues = listOf("title, id, servings, positive times, ingredients, and steps are required"),
-        ),
-      )
-    }
+    val rawPrep = parseIntFlexible(parsedMap["prepMinutes"]) ?: 10
+    val rawCook = parseIntFlexible(parsedMap["cookMinutes"]) ?: 15
+    val prepMinutes = rawPrep.coerceAtLeast(0).let { if (it + rawCook.coerceAtLeast(0) <= 0) 5 else it }
+    val cookMinutes = rawCook.coerceAtLeast(0)
+    val servings = (parseIntFlexible(parsedMap["servingCount"]) ?: parseIntFlexible(parsedMap["servings"]) ?: 2)
+      .coerceIn(1, 50)
 
     val ingredients = rawIngredients.mapIndexedNotNull { idx, item ->
-      val m = item as? Map<*, *> ?: return@mapIndexedNotNull null
-      val name = (m["name"] as? String)?.trim().orEmpty()
-      if (name.isBlank()) return@mapIndexedNotNull null
-      val qty = (m["quantity"] as? Number)?.toDouble()
-      val unit = (m["unit"] as? String)?.trim().orEmpty()
-      val prep = (m["preparationNote"] as? String)?.trim().orEmpty()
-      val isOpt = (m["isOptional"] as? Boolean) ?: false
-      val key = IngredientIntelligenceEngine.canonicalKey(name)
-      RecipeIngredient(
-        id = "ai_ing_${idx}_$key",
-        name = name,
-        normalizedKey = key,
-        baseQuantity = qty,
-        unit = unit,
-        category = IngredientIdentityResolver.inferCategory(key),
-        preparationNote = prep,
-        isOptional = isOpt,
+      when (item) {
+        is String -> {
+          val name = item.trim()
+          if (name.isBlank()) return@mapIndexedNotNull null
+          val key = IngredientIntelligenceEngine.canonicalKey(name).ifBlank { name.lowercase() }
+          RecipeIngredient(
+            id = "ai_ing_${idx}_$key",
+            name = name,
+            normalizedKey = key,
+            baseQuantity = null,
+            unit = "",
+            category = IngredientIdentityResolver.inferCategory(key),
+          )
+        }
+        is Map<*, *> -> {
+          val name = listOf("name", "ingredient", "item", "title")
+            .firstNotNullOfOrNull { k -> (item[k] as? String)?.trim()?.takeIf { it.isNotBlank() } }
+            ?: return@mapIndexedNotNull null
+          val rawQty = parseDoubleFlexible(item["quantity"] ?: item["amount"])
+          val qty = rawQty?.takeIf { it > 0.0 }
+          val unit = (item["unit"] as? String)?.trim().orEmpty()
+          val prep = (item["preparationNote"] as? String)?.trim().orEmpty()
+          val isOpt = (item["isOptional"] as? Boolean) ?: false
+          val key = IngredientIntelligenceEngine.canonicalKey(name).ifBlank { name.lowercase() }
+          RecipeIngredient(
+            id = "ai_ing_${idx}_$key",
+            name = name,
+            normalizedKey = key,
+            baseQuantity = qty,
+            unit = unit,
+            category = IngredientIdentityResolver.inferCategory(key),
+            preparationNote = prep,
+            isOptional = isOpt,
+          )
+        }
+        else -> null
+      }
+    }
+
+    val rawParsedSteps = rawSteps.mapIndexedNotNull { idx, item ->
+      when (item) {
+        is String -> {
+          val instruction = item.trim()
+          if (instruction.isBlank()) return@mapIndexedNotNull null
+          RecipeStep(
+            stepNumber = idx + 1,
+            title = "Step ${idx + 1}",
+            instruction = instruction,
+          )
+        }
+        is Map<*, *> -> {
+          val instruction = listOf("instruction", "description", "text", "detail", "step", "title")
+            .firstNotNullOfOrNull { k -> (item[k] as? String)?.trim()?.takeIf { it.isNotBlank() } }
+            ?: return@mapIndexedNotNull null
+          val stepTitle = (item["title"] as? String)?.trim()?.takeIf { it.isNotBlank() } ?: "Step ${idx + 1}"
+          val durationMin = parseIntFlexible(item["durationMinutes"] ?: item["estimatedMinutes"])?.takeIf { it > 0 }
+          RecipeStep(
+            stepNumber = idx + 1,
+            title = stepTitle,
+            instruction = instruction,
+            estimatedMinutes = durationMin,
+            suggestedTimerSeconds = durationMin?.let { it * 60 },
+            techniqueNote = (item["temperatureNote"] as? String)?.trim(),
+          )
+        }
+        else -> null
+      }
+    }
+    val steps = rawParsedSteps.mapIndexed { idx, step ->
+      val num = idx + 1
+      step.copy(
+        stepNumber = num,
+        title = if (step.title.startsWith("Step ")) "Step $num" else step.title,
       )
     }
 
-    val steps = rawSteps.mapIndexedNotNull { idx, item ->
-      val m = item as? Map<*, *> ?: return@mapIndexedNotNull null
-      val stepNum = (m["stepNumber"] as? Number)?.toInt() ?: (idx + 1)
-      val stepTitle = (m["title"] as? String)?.trim().orEmpty().ifBlank { "Step $stepNum" }
-      val instruction = (m["instruction"] as? String)?.trim().orEmpty()
-      if (instruction.isBlank()) return@mapIndexedNotNull null
-      val durationMin = (m["durationMinutes"] as? Number)?.toInt()
-      RecipeStep(
-        stepNumber = stepNum,
-        title = stepTitle,
-        instruction = instruction,
-        estimatedMinutes = durationMin,
-        suggestedTimerSeconds = durationMin?.let { it * 60 },
-        techniqueNote = (m["temperatureNote"] as? String)?.trim(),
+    if (ingredients.isEmpty() || steps.isEmpty()) {
+      return AiResult.Failure(
+        AiFailure.InvalidResponse(
+          message = "AI recipe response did not contain valid ingredients and cooking steps.",
+          rawIssues = listOf("valid ingredients and steps are required"),
+        ),
       )
     }
 

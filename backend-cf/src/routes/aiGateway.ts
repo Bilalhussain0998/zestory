@@ -16,11 +16,12 @@ const DEFAULT_VISION_RACE_MODELS = [
 ];
 
 const DEFAULT_RECIPE_RACE_MODELS = [
-  'nvidia/nemotron-3.5-lightning:free',
   'google/gemma-4-26b-a4b-it:free',
   'google/gemma-4-31b-it:free',
+  'meta/muse-ember-1.1:free',
+  'nvidia/nemotron-3.5-lightning:free',
   'z-ai/glm-5.3:free',
-  'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'openrouter/free',
 ];
 
 const DEAD_MODEL_TTL_MS = 10 * 60_000;
@@ -162,6 +163,7 @@ async function callSingleOpenRouter<T>(
   validator: (parsed: Record<string, unknown>) => T,
   signal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs = 18_000,
 ): Promise<OpenRouterSuccess<T>> {
   const apiKey = (env.OPENROUTER_API_KEY ?? '').trim();
   const endpoint = (env.OPENROUTER_API_ENDPOINT ?? 'https://openrouter.ai/api/v1/chat/completions').trim();
@@ -172,7 +174,7 @@ async function callSingleOpenRouter<T>(
   } else {
     signal.addEventListener('abort', onParentAbort, { once: true });
   }
-  const timer = setTimeout(() => timeoutController.abort('timeout'), 25_000);
+  const timer = setTimeout(() => timeoutController.abort('timeout'), timeoutMs);
 
   try {
     const res = await fetchImpl(endpoint, {
@@ -189,7 +191,7 @@ async function callSingleOpenRouter<T>(
         model,
         messages,
         temperature: 0.25,
-        max_tokens: 2048,
+        max_tokens: 4096,
       }),
     });
 
@@ -239,6 +241,7 @@ async function runSingleRaceBatch<T>(
   requestId: string,
   validator: (parsed: Record<string, unknown>) => T,
   fetchImpl: typeof fetch,
+  timeoutMs = 18_000,
 ): Promise<OpenRouterSuccess<T>> {
   const controllers = candidateModels.map(() => new AbortController());
   const attempts = candidateModels.map((model, idx) =>
@@ -250,6 +253,7 @@ async function runSingleRaceBatch<T>(
       validator,
       controllers[idx].signal,
       fetchImpl,
+      timeoutMs,
     ).then((winner) => {
       controllers.forEach((ctrl, j) => {
         if (j !== idx && !ctrl.signal.aborted) {
@@ -263,11 +267,41 @@ async function runSingleRaceBatch<T>(
   return await Promise.any(attempts);
 }
 
+function foldSystemIntoUserMessages(messages: unknown[]): unknown[] {
+  if (!Array.isArray(messages) || messages.length < 2) return messages;
+  const first = messages[0] as { role?: string; content?: unknown } | undefined;
+  const second = messages[1] as { role?: string; content?: unknown } | undefined;
+  if (first?.role !== 'system' || typeof first.content !== 'string' || second?.role !== 'user') {
+    return messages;
+  }
+  const sysText = first.content;
+  if (typeof second.content === 'string') {
+    return [
+      {
+        role: 'user',
+        content: `${sysText}\n\nRequest:\n${second.content}`,
+      },
+      ...messages.slice(2),
+    ];
+  }
+  if (Array.isArray(second.content)) {
+    return [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: sysText }, ...second.content],
+      },
+      ...messages.slice(2),
+    ];
+  }
+  return messages;
+}
+
 /**
  * Hedged parallel multi-model race: fires all candidate OpenRouter models concurrently
  * and resolves immediately with whichever valid model produces a schema-compliant answer fastest,
  * aborting all slower in-flight model calls right away.
- * If configured slugs have gone stale (HTTP 404), auto-discovers live :free OpenRouter models once.
+ * If the primary race fails (404, 400, malformed JSON, timeout, etc.), falls back to live :free
+ * catalog discovery plus `openrouter/free`.
  */
 async function raceOpenRouterModels<T>(
   env: WorkerEnv,
@@ -279,26 +313,38 @@ async function raceOpenRouterModels<T>(
   capabilityKind: 'vision' | 'text' = 'text',
 ): Promise<OpenRouterSuccess<T>> {
   try {
-    return await runSingleRaceBatch(env, candidateModels, messages, requestId, validator, fetchImpl);
+    return await runSingleRaceBatch(env, candidateModels, messages, requestId, validator, fetchImpl, 18_000);
   } catch (aggErr) {
     const errors = aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
-    const has404OrMissing = errors.some(
-      (e) => e instanceof Error && /HTTP 404|valid model|no endpoints/i.test(e.message),
-    );
-    if (has404OrMissing) {
+    const allRateLimited =
+      errors.length > 0 && errors.every((e) => e instanceof HttpApiError && e.status === 429);
+
+    if (!allRateLimited || !candidateModels.includes('openrouter/free')) {
       cachedLiveCatalog = null;
-      const catalog = await discoverLiveFreeOpenRouterModels(env, fetchImpl);
+      const catalog = allRateLimited ? null : await discoverLiveFreeOpenRouterModels(env, fetchImpl);
       const discovered = capabilityKind === 'vision' ? catalog?.vision ?? [] : catalog?.text ?? [];
-      const fallbackModels = discovered.filter((m) => !candidateModels.includes(m)).slice(0, 5);
+      const fallbackSet = new Set<string>();
+      for (const m of discovered) {
+        if (!candidateModels.includes(m)) fallbackSet.add(m);
+      }
+      if (!candidateModels.includes('openrouter/free')) {
+        fallbackSet.add('openrouter/free');
+      }
+      const fallbackModels = Array.from(fallbackSet).slice(0, 5);
       if (fallbackModels.length > 0) {
+        const systemRejected = errors.some(
+          (e) => e instanceof Error && /developer instruction|system role|role.*system/i.test(e.message),
+        );
+        const fallbackMessages = systemRejected ? foldSystemIntoUserMessages(messages) : messages;
         try {
           return await runSingleRaceBatch(
             env,
             fallbackModels,
-            messages,
+            fallbackMessages,
             `${requestId}:live`,
             validator,
             fetchImpl,
+            14_000,
           );
         } catch (retryErr) {
           const retryErrors = retryErr instanceof AggregateError ? retryErr.errors : [retryErr];
@@ -306,7 +352,7 @@ async function raceOpenRouterModels<T>(
           throw new HttpApiError(
             502,
             'AI_RACE_FAILED',
-            firstRetryErr?.message || 'All OpenRouter live fallback models failed.',
+            firstRetryErr?.message || 'All OpenRouter fallback models failed.',
           );
         }
       }
@@ -314,7 +360,7 @@ async function raceOpenRouterModels<T>(
 
     const httpErr = errors.find((e): e is HttpApiError => e instanceof HttpApiError);
     const lastErr = errors[0] as Error | undefined;
-    if (httpErr && errors.every((e) => e instanceof HttpApiError && e.status === 429)) {
+    if (httpErr && allRateLimited) {
       throw httpErr;
     }
     throw new HttpApiError(
@@ -340,27 +386,31 @@ async function logAiUsage(
     errorCode?: string;
   },
 ) {
-  await env.DB.prepare(
-    `INSERT INTO ai_usage_logs (
-      id, user_id, request_id, trace_id, capability, provider_id, model_identifier,
-      latency_ms, prompt_tokens, completion_tokens, cache_hit, success, error_code, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'openrouter', ?, ?, ?, ?, 0, ?, ?, ?)`,
-  )
-    .bind(
-      `aiu_${crypto.randomUUID().slice(0, 12)}`,
-      entry.userId,
-      entry.requestId,
-      entry.traceId,
-      entry.capability,
-      entry.modelIdentifier,
-      entry.latencyMs,
-      entry.promptTokens,
-      entry.completionTokens,
-      entry.success ? 1 : 0,
-      entry.errorCode ?? null,
-      Date.now(),
+  try {
+    await env.DB.prepare(
+      `INSERT INTO ai_usage_logs (
+        id, user_id, request_id, trace_id, capability, provider_id, model_identifier,
+        latency_ms, prompt_tokens, completion_tokens, cache_hit, success, error_code, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'openrouter', ?, ?, ?, ?, 0, ?, ?, ?)`,
     )
-    .run();
+      .bind(
+        `aiu_${crypto.randomUUID().slice(0, 12)}`,
+        entry.userId,
+        entry.requestId,
+        entry.traceId,
+        entry.capability,
+        entry.modelIdentifier,
+        entry.latencyMs,
+        entry.promptTokens,
+        entry.completionTokens,
+        entry.success ? 1 : 0,
+        entry.errorCode ?? null,
+        Date.now(),
+      )
+      .run();
+  } catch {
+    // Non-fatal telemetry failure must not mask AI gateway responses.
+  }
 }
 
 export async function handleAiGatewayRoutes(
@@ -555,7 +605,7 @@ export async function handleAiGatewayRoutes(
           {
             role: 'system',
             content:
-              'Generate a safe structured recipe in STRICT JSON only with keys: id, title, description, cuisine, mealType (BREAKFAST|LUNCH|DINNER|SNACK|DESSERT), difficulty (EASY|MEDIUM|HARD), prepMinutes, cookMinutes, servingCount, dietaryTags (string[]), equipment (string[]), ingredients ([{name, quantity, unit, preparationNote, isOptional}]), steps ([{stepNumber, title, instruction, durationMinutes, temperatureNote}]), nutrition ({caloriesPerServing, proteinGrams, carbsGrams, fatGrams}). Strictly avoid all allergies and obey strictDietaryTags.',
+              'You are Zestory AI Chef. Respond with ONE single valid JSON object ONLY (no markdown, no explanation, no extra text before or after JSON) with keys: id, title, description, cuisine, mealType (BREAKFAST|LUNCH|DINNER|SNACK|DESSERT), difficulty (EASY|MEDIUM|HARD), prepMinutes, cookMinutes, servingCount, dietaryTags (string[]), equipment (string[]), ingredients ([{name, quantity, unit, preparationNote, isOptional}]), steps ([{stepNumber, title, instruction, durationMinutes, temperatureNote}]), nutrition ({caloriesPerServing, proteinGrams, carbsGrams, fatGrams}). If requestedDishName is casual or broad, invent a delicious chef-recommended dish matching availableIngredients (or wholesome pantry staples if none). Strictly avoid all allergies and obey strictDietaryTags.',
           },
           { role: 'user', content: JSON.stringify(body) },
         ],
