@@ -1038,3 +1038,81 @@ test('OpenRouter recipe race ignores extra noise around JSON, normalizes string 
   assert.ok(seenCalls.some((c) => c.model === 'openrouter/free'));
 });
 
+test('OpenRouter vision caps max_tokens, suppresses reasoning, and retries without reasoning on 400 rejection', async () => {
+  const { req } = createTestHarness({
+    OPENROUTER_API_KEY: 'sk-or-v1-fast-vision',
+    OPENROUTER_VISION_MODEL: 'strict/no-reasoning-flag:free',
+    OPENROUTER_VISION_MODELS: 'strict/no-reasoning-flag:free',
+  });
+
+  const capturedPayloads = [];
+  const fastVisionFetch = async (url, init) => {
+    const urlStr = String(url);
+    if (urlStr.endsWith('/api/v1/models')) {
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'fast/vision-fallback:free',
+              architecture: { input_modalities: ['text', 'image'], modality: 'text+image->text' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const body = JSON.parse(init.body);
+    capturedPayloads.push(body);
+
+    if (body.reasoning) {
+      return new Response(JSON.stringify({ error: { message: 'Unknown parameter: reasoning' } }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response(
+      JSON.stringify({
+        model: 'fast/vision-fallback:free',
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                detections: [
+                  {
+                    detectionId: 'det_onion',
+                    candidateFoodNames: ['Red Onion'],
+                    normalizedIdentity: 'onion',
+                    confidenceClassification: 'HIGH',
+                    explanation: 'Whole red onion',
+                    confirmationRequired: false,
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const res = await req(
+    'POST',
+    '/api/v1/ai-gateway/vision/recognize',
+    { body: { imageBase64: 'ZmFrZQ==', mimeType: 'image/jpeg', localeCode: 'en-US' } },
+    { fetchImpl: fastVisionFetch },
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.data.winningModel, 'fast/vision-fallback:free');
+  assert.equal(capturedPayloads[0].max_tokens, 700);
+  assert.deepEqual(capturedPayloads[0].reasoning, { effort: 'none', exclude: true });
+  const fallbackPayload = capturedPayloads.find((p) => p.model === 'fast/vision-fallback:free');
+  assert.ok(fallbackPayload);
+  assert.equal(fallbackPayload.reasoning, undefined);
+  assert.equal(fallbackPayload.max_tokens, 700);
+});
+
+

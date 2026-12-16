@@ -293,30 +293,41 @@ class RecipeStudioViewModel(
             )
             val scaleReport = AdaptiveScalingEngine.scaleRecipe(workingRecipe, withStruct.servingCount)
             val nutri = IngredientNutritionReferenceEngine.estimateFromIngredients(workingRecipe, withStruct.servingCount)
+            val restoredVisuals = VisualAssetManager.buildVisualVariantsForRecipe(
+              recipe = workingRecipe,
+              isAiGeneratedVisualsAvailable = true,
+            )
+            val restoredCapability = VisualAssetManager.resolveThreeDCapability(getApplication(), workingRecipe)
+            val restoredGeneratedResult = GeneratedRecipeResult(
+              recipe = workingRecipe,
+              availableIngredientNames = emptyList(),
+              missingIngredientNames = emptyList(),
+              visualGuidance = com.example.core.ai.validation.VisualGuidanceSpec(
+                heroPromptHint = workingRecipe.title,
+                fallbackToCatalogImage = true,
+              ),
+              safetyReport = safetyReport,
+              promptId = "restored_draft",
+              promptVersion = "1",
+            )
             val restoredMsg = StudioChatMessage(
               id = "restored_${workingRecipe.id}",
               role = StudioChatRole.CHEF,
               text = "Welcome back! Here is your saved studio dish — ask me to tweak it or start something new.",
-              generatedResult = GeneratedRecipeResult(
-                recipe = workingRecipe,
-                availableIngredientNames = emptyList(),
-                missingIngredientNames = emptyList(),
-                visualGuidance = com.example.core.ai.validation.VisualGuidanceSpec(
-                  heroPromptHint = workingRecipe.title,
-                  fallbackToCatalogImage = true,
-                ),
-                safetyReport = safetyReport,
-                promptId = "restored_draft",
-                promptVersion = "1",
-              ),
+              generatedResult = restoredGeneratedResult,
               validationBreakdown = valBreakdown,
               scalingReport = scaleReport,
               nutritionAnalysis = nutri,
+              visualVariants = restoredVisuals,
+              threeDCapability = restoredCapability,
             )
             withStruct.copy(
+              generatedResult = restoredGeneratedResult,
               validationBreakdown = valBreakdown,
               scalingReport = scaleReport,
               nutritionAnalysis = nutri,
+              visualVariants = restoredVisuals,
+              threeDCapability = restoredCapability,
               chatMessages = cur.chatMessages + restoredMsg,
             )
           } else withStruct

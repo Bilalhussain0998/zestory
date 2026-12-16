@@ -13,8 +13,8 @@ import java.io.ByteArrayOutputStream
  * Zestory's Cloudflare Workers + OpenRouter multimodal vision gateway.
  */
 object ImageCompressionHelper {
-  private const val DEFAULT_MAX_DIMENSION = 768
-  private const val DEFAULT_JPEG_QUALITY = 78
+  private const val DEFAULT_MAX_DIMENSION = 512
+  private const val DEFAULT_JPEG_QUALITY = 68
 
   fun compressImageProxyToJpeg(
     imageProxy: ImageProxy,

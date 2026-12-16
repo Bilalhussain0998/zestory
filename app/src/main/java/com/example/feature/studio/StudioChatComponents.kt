@@ -58,11 +58,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.core.ai.engine.AdaptiveScalingEngine
+import com.example.core.ai.engine.VisualAssetManager
 import com.example.core.ai.validation.BudgetTier
 import com.example.core.ai.validation.GeneratedRecipeResult
 import com.example.core.ai.validation.RecipeGenerationMode
@@ -98,7 +100,7 @@ private val chatStudioEquipmentOptions = listOf(
 
 private enum class ChefRecipeBubbleTab(val label: String) {
   RECIPE("Recipe"),
-  VISUAL_3D("3D Preview"),
+  VISUAL_3D("3D / 2.5D"),
   NUTRITION("Nutrition & Scale"),
   SAFETY("Safety Check"),
 }
@@ -408,22 +410,25 @@ fun ChefChatBubble(
                 }
 
                 ChefRecipeBubbleTab.VISUAL_3D -> {
-                  val cap = message.threeDCapability
-                  if (cap != null) {
-                    DishPreview25DCard(
-                      recipe = recipe,
-                      variants = message.visualVariants,
-                      capability = cap,
-                      onRegenerateVisuals = onRegenerateVisuals,
-                      resolvedVisual = resolvedVisual,
-                    )
-                  } else {
-                    Text(
-                      "Visual dish preview is available right after generating a fresh recipe.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = ZestoryMutedText,
-                    )
+                  val context = LocalContext.current
+                  val cap = message.threeDCapability ?: remember(recipe.id) {
+                    VisualAssetManager.resolveThreeDCapability(context, recipe)
                   }
+                  val variants = message.visualVariants.ifEmpty {
+                    remember(recipe.id) {
+                      VisualAssetManager.buildVisualVariantsForRecipe(
+                        recipe = recipe,
+                        isAiGeneratedVisualsAvailable = true,
+                      )
+                    }
+                  }
+                  DishPreview25DCard(
+                    recipe = recipe,
+                    variants = variants,
+                    capability = cap,
+                    onRegenerateVisuals = onRegenerateVisuals,
+                    resolvedVisual = resolvedVisual,
+                  )
                 }
 
                 ChefRecipeBubbleTab.NUTRITION -> {

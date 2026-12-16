@@ -303,4 +303,173 @@ class ZestoryStudioChatTest {
     assertTrue("Chat thread should end at or above docked composer", threadBounds.bottom <= composerBounds.top + 2f)
     assertTrue("Composer should span screen width at bottom", composerBounds.height > 0f && composerBounds.bottom > threadBounds.bottom)
   }
+
+  @Test
+  fun visualTabRendersFallback25DCardWhenMessageCapabilityIsNull() {
+    val sampleRecipe = Recipe(
+      id = "restored_egg_1",
+      title = "Spiced Masala Omelette",
+      subtitle = "Quick 10-minute breakfast",
+      cuisine = "Indian",
+      mealType = MealType.BREAKFAST,
+      cookMinutes = 6,
+      prepMinutes = 4,
+      defaultServings = 2,
+      difficulty = RecipeDifficulty.EASY,
+      dietaryTags = emptyList(),
+      imageRes = R.drawable.img_dish_harvest_bowl,
+      ingredients = listOf(RecipeIngredient("i1", "Eggs", "egg", 3.0, "whole", IngredientCategory.DAIRY)),
+      steps = listOf(RecipeStep(1, "Whisk & cook", "Whisk eggs with spices and cook until set.")),
+      isAiGenerated = true,
+      provenanceType = RecipeProvenanceType.AI_GENERATED,
+      sourceAttribution = "OpenRouter AI",
+    )
+    val chefMsg = StudioChatMessage(
+      id = "restored_chef_1",
+      role = StudioChatRole.CHEF,
+      text = "Restored recipe.",
+      modeUsed = RecipeGenerationMode.QUICK,
+      generatedResult = GeneratedRecipeResult(
+        recipe = sampleRecipe,
+        availableIngredientNames = listOf("Eggs"),
+        missingIngredientNames = emptyList(),
+        visualGuidance = VisualGuidanceSpec(heroPromptHint = sampleRecipe.title),
+        safetyReport = SafetyValidationEngine.validateRecipe(sampleRecipe, emptySet(), emptySet(), emptySet()),
+        promptId = "restored",
+        promptVersion = "1",
+      ),
+      threeDCapability = null,
+      visualVariants = emptyList(),
+    )
+
+    composeRule.setContent {
+      ZestoryTheme(accessibilityPreferences = AccessibilityPreferences(reducedMotionEnabled = false)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+          ChefChatBubble(
+            message = chefMsg,
+            isLatestRecipeMessage = false,
+            isGenerating = false,
+            starterPrompts = emptyList(),
+            inventoryIngredientNames = listOf("Eggs"),
+            resolvedVisual = null,
+            onSelectStarter = {},
+            onSelectRefinementGoal = {},
+            onRetry = {},
+            onSelectServings = {},
+            onRegenerateVisuals = {},
+            onSaveRecipe = {},
+            onEditRecipe = {},
+            onStartCooking = {},
+            onShopMissing = {},
+            onScheduleToday = {},
+            onShareRecipe = {},
+            onOpenFullRecipe = {},
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("studio_bubble_tab_visual_3d").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("dish_25d_preview_card").assertIsDisplayed()
+    composeRule.onNodeWithText("Drag to tilt 2.5D").assertIsDisplayed()
+  }
+
+  @Test
+  fun visualTabDisplaysLayered25DShowcaseForResolvedAiRecipe() {
+    val context = org.robolectric.RuntimeEnvironment.getApplication()
+    val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+    if (am != null) {
+      org.robolectric.Shadows.shadowOf(am).setMemoryClass(256)
+    }
+    val monitor = com.example.core.common.DeviceCapabilityMonitor(context)
+    val detector = com.example.core.visualization.AndroidVisualizationCapabilityDetector(context, monitor)
+    val repo = com.example.core.visualization.CuratedFoodAssetRepository()
+    val engine = com.example.core.visualization.FoodVisualizationEngine(context, detector, repo, null, monitor)
+    val aiRecipe = Recipe(
+      id = "ai_omelette_1",
+      title = "Herb Cheese Omelette",
+      subtitle = "Fluffy skillet breakfast",
+      cuisine = "French",
+      mealType = MealType.BREAKFAST,
+      cookMinutes = 8,
+      prepMinutes = 4,
+      defaultServings = 1,
+      difficulty = RecipeDifficulty.EASY,
+      dietaryTags = emptyList(),
+      imageRes = 0,
+      ingredients = listOf(RecipeIngredient("i1", "Eggs", "egg", 2.0, "whole", IngredientCategory.DAIRY)),
+      steps = listOf(RecipeStep(1, "Cook", "Cook eggs in buttered skillet.")),
+      isAiGenerated = true,
+      provenanceType = RecipeProvenanceType.AI_GENERATED,
+      sourceAttribution = "OpenRouter AI",
+    )
+    val resolvedVisual = kotlinx.coroutines.runBlocking {
+      engine.resolveDishVisual(
+        recipe = aiRecipe,
+        visualizationPreferences = com.example.core.visualization.VisualizationPreferences(
+          modePreference = com.example.core.visualization.VisualizationModePreference.ALLOW_3D,
+        ),
+        accessibilityPreferences = AccessibilityPreferences(reducedMotionEnabled = false),
+      )
+    }
+    // Never falsely claim INTERACTIVE_3D without a bundled/cached GLB binary, while still enabling 2.5D layers
+    assertEquals(com.example.core.visualization.VisualizationTier.LAYERED_2_5D, resolvedVisual.selectedTier)
+    assertTrue(resolvedVisual.layeredAsset?.hasValidatedSegmentation == true)
+
+    val chefMsg = StudioChatMessage(
+      id = "ai_chef_vis",
+      role = StudioChatRole.CHEF,
+      text = "Ready!",
+      modeUsed = RecipeGenerationMode.QUICK,
+      generatedResult = GeneratedRecipeResult(
+        recipe = aiRecipe,
+        availableIngredientNames = listOf("Eggs"),
+        missingIngredientNames = emptyList(),
+        visualGuidance = VisualGuidanceSpec(heroPromptHint = aiRecipe.title),
+        safetyReport = SafetyValidationEngine.validateRecipe(aiRecipe, emptySet(), emptySet(), emptySet()),
+        promptId = "ai",
+        promptVersion = "1",
+      ),
+    )
+
+    composeRule.setContent {
+      ZestoryTheme(accessibilityPreferences = AccessibilityPreferences(reducedMotionEnabled = false)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+          ChefChatBubble(
+            message = chefMsg,
+            isLatestRecipeMessage = true,
+            isGenerating = false,
+            starterPrompts = emptyList(),
+            inventoryIngredientNames = listOf("Eggs"),
+            resolvedVisual = resolvedVisual,
+            onSelectStarter = {},
+            onSelectRefinementGoal = {},
+            onRetry = {},
+            onSelectServings = {},
+            onRegenerateVisuals = {},
+            onSaveRecipe = {},
+            onEditRecipe = {},
+            onStartCooking = {},
+            onShopMissing = {},
+            onScheduleToday = {},
+            onShareRecipe = {},
+            onOpenFullRecipe = {},
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("studio_bubble_tab_visual_3d").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("dish_25d_preview_card").assertIsDisplayed()
+    composeRule.onNodeWithTag("visual_tier_25d_chip").assertIsDisplayed().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("dish_visual_showcase_layered_2_5d").assertIsDisplayed()
+    composeRule.onNodeWithTag("dish_25d_layered_showcase").assertIsDisplayed()
+    val boxBounds = composeRule.onNodeWithTag("dish_25d_layered_showcase").fetchSemanticsNode().boundsInRoot
+    assertTrue("2.5D showcase should render with positive width and height", boxBounds.width > 50f && boxBounds.height > 50f)
+  }
 }

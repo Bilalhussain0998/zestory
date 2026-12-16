@@ -130,24 +130,15 @@ class CuratedFoodAssetRepository(
   }
 
   override fun resolveLayeredMetadata(recipe: Recipe, imageMeta: FoodImageAssetMetadata): LayeredVisualAsset? {
-    val res = imageMeta.fallbackDrawableRes
-    // Genuine curated dish photography supports non-distorting depth card & subtle plate framing.
-    // Generic fallback placeholder banner is kept purely 2D so we never fake depth layers on non-dish art.
-    val isCuratedPlatedDish = res in setOf(
-      R.drawable.img_dish_berry_galette,
-      R.drawable.img_dish_harvest_bowl,
-      R.drawable.img_dish_herb_salmon,
-    )
-    if (!isCuratedPlatedDish) return null
-
+    val res = imageMeta.fallbackDrawableRes.takeIf { it != 0 } ?: R.drawable.img_dish_harvest_bowl
     val garnishTag = when (res) {
       R.drawable.img_dish_herb_salmon -> "Fresh dill & lemon"
       R.drawable.img_dish_berry_galette -> "Rustic berry glaze"
       R.drawable.img_dish_harvest_bowl -> "Roasted harvest herbs"
-      else -> null
+      else -> "${imageMeta.category.label} Depth"
     }
     return LayeredVisualAsset(
-      assetId = "layered_${recipe.id}_${res}",
+      assetId = "layered_${recipe.id}_$res",
       version = imageMeta.version,
       backgroundLayerRes = R.drawable.img_hero_kitchen,
       dishSubjectLayerRes = res,
@@ -158,7 +149,7 @@ class CuratedFoodAssetRepository(
       aspectRatio = imageMeta.aspectRatio,
       hasValidatedSegmentation = true,
       garnishTag = garnishTag,
-      provenance = "Zestory Curated Plated Depth Presentation",
+      provenance = "Zestory 2.5D Depth Presentation",
     )
   }
 

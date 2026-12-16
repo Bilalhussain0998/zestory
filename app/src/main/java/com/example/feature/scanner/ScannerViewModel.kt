@@ -58,6 +58,9 @@ data class ScannerUiState(
   val needsAiConsentEnable: Boolean = false,
   val captureTrigger: Int = 0,
   val hasLatestFrame: Boolean = false,
+  val showRelatedPopup: Boolean = false,
+  val scannedPopupSeedItems: List<DetectedIngredient> = emptyList(),
+  val relatedIngredientSuggestions: List<StructuredIngredientEntry> = emptyList(),
   val structuredSuggestions: List<StructuredIngredientEntry> = StructuredIngredientDataset.entries,
 )
 
@@ -116,6 +119,9 @@ class ScannerViewModel(
       needsAiConsentEnable = controls.needsAiConsentEnable,
       captureTrigger = controls.captureTrigger,
       hasLatestFrame = controls.hasLatestFrame,
+      showRelatedPopup = controls.showRelatedPopup,
+      scannedPopupSeedItems = controls.scannedPopupSeedItems,
+      relatedIngredientSuggestions = controls.relatedIngredientSuggestions,
     )
   }.stateIn(
     scope = viewModelScope,
@@ -186,7 +192,7 @@ class ScannerViewModel(
       _controls.value = _controls.value.copy(isLowLight = lowLight)
     }
 
-    if (!fromManualCapture && (_controls.value.isPaused || aiGateway.currentMode == AiOperatingMode.UNCONFIGURED)) {
+    if (!fromManualCapture && (_controls.value.isPaused || aiGateway.currentMode != AiOperatingMode.DEMO_SIMULATED)) {
       return
     }
     val samplingIntervalMs = maxOf(
@@ -215,6 +221,7 @@ class ScannerViewModel(
       heightPx = frameHeight.coerceAtLeast(1),
       averageLuma = averageLuma,
       forceRefresh = fromManualCapture,
+      openRelatedPopupOnSuccess = fromManualCapture,
     )
   }
 
@@ -230,6 +237,7 @@ class ScannerViewModel(
         heightPx = cached.third,
         averageLuma = latestAverageLuma,
         forceRefresh = true,
+        openRelatedPopupOnSuccess = true,
       )
     } else {
       // Ask preview analyzer for an immediate fresh JPEG capture with safety timeout
@@ -278,6 +286,7 @@ class ScannerViewModel(
         heightPx = h,
         averageLuma = 128.0,
         forceRefresh = true,
+        openRelatedPopupOnSuccess = true,
       )
     }
   }
@@ -301,6 +310,7 @@ class ScannerViewModel(
     heightPx: Int,
     averageLuma: Double,
     forceRefresh: Boolean,
+    openRelatedPopupOnSuccess: Boolean = false,
   ) {
     analysisJob = viewModelScope.launch(analysisErrorHandler) {
       runVisionRecognitionSuspend(
@@ -310,6 +320,7 @@ class ScannerViewModel(
         heightPx = heightPx,
         averageLuma = averageLuma,
         forceRefresh = forceRefresh,
+        openRelatedPopupOnSuccess = openRelatedPopupOnSuccess,
       )
     }
   }
@@ -321,6 +332,7 @@ class ScannerViewModel(
     heightPx: Int,
     averageLuma: Double,
     forceRefresh: Boolean,
+    openRelatedPopupOnSuccess: Boolean = false,
   ) {
     val online = isNetworkAvailable(context)
     if (!online && aiGateway.currentMode == AiOperatingMode.CONNECTED) {
@@ -334,13 +346,6 @@ class ScannerViewModel(
       _controls.value = _controls.value.copy(
         detectionStatus = ScannerDetectionStatus.AnalyzingFood,
         needsAiConsentEnable = false,
-      )
-      // Run lightweight object tracking separately from Vision recognition
-      aiGateway.detectTrackedObjects(
-        frameWidth = widthPx.coerceAtLeast(1),
-        frameHeight = heightPx.coerceAtLeast(1),
-        frameIndex = frameCounter,
-        averageLuma = averageLuma,
       )
       when (
         val result = aiGateway.recognizeFood(
@@ -384,12 +389,22 @@ class ScannerViewModel(
           if (mapped.isNotEmpty()) {
             sessionRepository.mergeDetections(mapped)
           }
+          val existingKeys = sessionRepository.ingredients.value.map { it.normalizedKey }.toSet()
+          val related = if (mapped.isNotEmpty()) {
+            StructuredIngredientDataset.suggestRelatedIngredients(
+              detectedKeys = mapped.map { it.normalizedKey },
+              excludeKeys = existingKeys,
+              limit = 8,
+            )
+          } else {
+            emptyList()
+          }
           val highCount = mapped.count { it.isSelected }
           val notice = when {
             mapped.isEmpty() ->
               "No food spotted in this view — point closer or use Scan Photo."
             highCount == 0 ->
-              "Found ${mapped.size} food(s) — tap chips below to confirm & select • ${result.data.disclaimer}"
+              "Found ${mapped.size} food(s) — confirm & add related items • ${result.data.disclaimer}"
             else ->
               "Detected ${mapped.size} item(s) • ${result.data.disclaimer}"
           }
@@ -397,6 +412,9 @@ class ScannerViewModel(
             detectionStatus = ScannerDetectionStatus.ScanningForIngredients,
             providerNotice = notice,
             needsAiConsentEnable = false,
+            showRelatedPopup = openRelatedPopupOnSuccess && mapped.isNotEmpty(),
+            scannedPopupSeedItems = if (mapped.isNotEmpty()) mapped else _controls.value.scannedPopupSeedItems,
+            relatedIngredientSuggestions = if (mapped.isNotEmpty()) related else _controls.value.relatedIngredientSuggestions,
           )
         }
         is AiResult.Failure -> when (val f = result.failure) {
@@ -504,11 +522,45 @@ class ScannerViewModel(
     sessionRepository.addManualIngredient(name, explicitCategory = category)
   }
 
+  fun openRelatedPopup() {
+    val current = sessionRepository.ingredients.value
+    val seed = _controls.value.scannedPopupSeedItems.ifEmpty { current }
+    val keys = current.map { it.normalizedKey }.toSet()
+    val suggestions = StructuredIngredientDataset.suggestRelatedIngredients(
+      detectedKeys = seed.map { it.normalizedKey }.ifEmpty { keys },
+      excludeKeys = keys,
+      limit = 8,
+    )
+    _controls.value = _controls.value.copy(
+      scannedPopupSeedItems = seed,
+      relatedIngredientSuggestions = suggestions,
+      showRelatedPopup = true,
+    )
+  }
+
+  fun dismissRelatedPopup() {
+    _controls.value = _controls.value.copy(showRelatedPopup = false)
+  }
+
+  fun toggleRelatedSuggestion(entry: StructuredIngredientEntry) {
+    val existing = sessionRepository.ingredients.value.firstOrNull { it.normalizedKey == entry.normalizedKey }
+    if (existing != null && existing.isSelected) {
+      sessionRepository.removeIngredient(existing.id)
+    } else {
+      sessionRepository.addManualIngredient(entry.displayName, explicitCategory = entry.category)
+    }
+  }
+
   fun clearSelectionOnly() {
     sessionRepository.clearSelectionOnly()
   }
 
   fun clearScan() {
+    _controls.value = _controls.value.copy(
+      showRelatedPopup = false,
+      scannedPopupSeedItems = emptyList(),
+      relatedIngredientSuggestions = emptyList(),
+    )
     sessionRepository.clearSession()
   }
 
@@ -533,6 +585,9 @@ class ScannerViewModel(
     val needsAiConsentEnable: Boolean = false,
     val captureTrigger: Int = 0,
     val hasLatestFrame: Boolean = false,
+    val showRelatedPopup: Boolean = false,
+    val scannedPopupSeedItems: List<DetectedIngredient> = emptyList(),
+    val relatedIngredientSuggestions: List<StructuredIngredientEntry> = emptyList(),
   )
 
   class Factory(

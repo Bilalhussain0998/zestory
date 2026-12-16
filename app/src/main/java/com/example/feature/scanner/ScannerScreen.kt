@@ -54,11 +54,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
@@ -84,6 +87,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -120,6 +124,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -557,6 +563,24 @@ fun ScannerScreen(
             }
           }
         }
+        if (state.detectedIngredients.isNotEmpty()) {
+          item {
+            Surface(
+              shape = RoundedCornerShape(50),
+              color = ZestoryForestGreen.copy(alpha = 0.92f),
+              border = BorderStroke(1.dp, ZestoryLeafGreen),
+              modifier = Modifier
+                .clickable { viewModel.openRelatedPopup() }
+                .testTag("scanner_open_related_popup_button"),
+            ) {
+              Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ZestoryLeafGreen, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Related +", style = MaterialTheme.typography.labelMedium, color = Color.White)
+              }
+            }
+          }
+        }
         if (state.isLowLight) {
           item {
             Surface(shape = RoundedCornerShape(50), color = ZestoryWarningContainer) {
@@ -687,13 +711,13 @@ fun ScannerScreen(
               ),
               modifier = Modifier
                 .weight(1f)
-                .height(44.dp)
+                .height(48.dp)
                 .testTag("scanner_capture_button"),
             ) {
               Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
               Spacer(Modifier.width(6.dp))
               Text(
-                text = if (state.detectionStatus is ScannerDetectionStatus.AnalyzingFood) "Scanning AI..." else "Scan Frame",
+                text = if (state.detectionStatus is ScannerDetectionStatus.AnalyzingFood) "Scanning..." else "Scan Frame",
                 maxLines = 1,
               )
             }
@@ -704,7 +728,6 @@ fun ScannerScreen(
                 androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
               )
             },
-            enabled = state.detectionStatus !is ScannerDetectionStatus.AnalyzingFood,
             shape = RoundedCornerShape(50),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -713,12 +736,15 @@ fun ScannerScreen(
             ),
             modifier = Modifier
               .weight(1f)
-              .height(44.dp)
+              .height(48.dp)
               .testTag("scanner_pick_photo_button"),
           ) {
             Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp), tint = ZestoryLeafGreen)
             Spacer(Modifier.width(6.dp))
-            Text("Scan Photo", maxLines = 1)
+            Text(
+              text = if (state.detectionStatus is ScannerDetectionStatus.AnalyzingFood) "New Photo" else "Scan Photo",
+              maxLines = 1,
+            )
           }
         }
       }
@@ -1097,6 +1123,223 @@ fun ScannerScreen(
     )
   }
 
+  // Post-Scan Detected & Related Foods Quick-Add Popup
+  if (state.showRelatedPopup) {
+    Dialog(
+      onDismissRequest = { viewModel.dismissRelatedPopup() },
+      properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp)
+          .widthIn(max = 520.dp)
+          .testTag("scanner_related_ingredients_popup"),
+      ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Detected & Related Foods",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.semantics { heading() },
+              )
+              Text(
+                text = "Confirm scanned items & 1-tap add related ingredients.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            IconButton(
+              onClick = { viewModel.dismissRelatedPopup() },
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("scanner_related_popup_close_button"),
+            ) {
+              Icon(Icons.Outlined.Close, contentDescription = "Close popup")
+            }
+          }
+
+          Spacer(Modifier.height(12.dp))
+
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(max = 380.dp)
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            val liveDetectedSeed = state.scannedPopupSeedItems.mapNotNull { seed ->
+              state.detectedIngredients.firstOrNull { it.normalizedKey == seed.normalizedKey } ?: seed
+            }.ifEmpty { state.detectedIngredients }
+
+            if (liveDetectedSeed.isNotEmpty()) {
+              Text(
+                text = "Scanned Foods (${liveDetectedSeed.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                liveDetectedSeed.forEach { item ->
+                  Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (item.isSelected) ZestoryForestGreen else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                      width = 1.dp,
+                      color = if (item.isSelected) ZestoryLeafGreen else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                    ),
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .clickable {
+                        if (item.confidenceTier != ConfidenceTier.HIGH && item.possibleMatches.size > 1 && !item.isSelected) {
+                          disambiguationTarget = item
+                        } else {
+                          viewModel.toggleIngredientSelection(item.id)
+                        }
+                      }
+                      .testTag("scanner_popup_detected_${item.normalizedKey}"),
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                      Icon(
+                        imageVector = if (item.isSelected) Icons.Filled.CheckCircle else Icons.Outlined.Add,
+                        contentDescription = if (item.isSelected) "Selected" else "Select ${item.displayName}",
+                        tint = if (item.isSelected) ZestoryLeafGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Spacer(Modifier.width(6.dp))
+                      Text(
+                        text = item.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (item.isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            if (state.relatedIngredientSuggestions.isNotEmpty()) {
+              HorizontalDivider()
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Related Foods to Add",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                TextButton(
+                  onClick = {
+                    viewModel.dismissRelatedPopup()
+                    showManualSheet = true
+                  },
+                  modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("scanner_related_search_more_button"),
+                ) {
+                  Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text("Search More")
+                }
+              }
+
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                state.relatedIngredientSuggestions.forEach { entry ->
+                  val isAdded = state.detectedIngredients.any {
+                    it.normalizedKey == entry.normalizedKey && it.isSelected
+                  }
+                  Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isAdded) ZestoryForestGreen else ZestoryLeafGreenContainer,
+                    border = BorderStroke(
+                      width = 1.dp,
+                      color = if (isAdded) ZestoryLeafGreen else ZestoryForestGreen.copy(alpha = 0.35f),
+                    ),
+                    modifier = Modifier
+                      .minimumInteractiveComponentSize()
+                      .clickable { viewModel.toggleRelatedSuggestion(entry) }
+                      .testTag("scanner_related_item_${entry.normalizedKey}"),
+                  ) {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                      Icon(
+                        imageVector = if (isAdded) Icons.Filled.CheckCircle else Icons.Outlined.Add,
+                        contentDescription = if (isAdded) "Added" else "Add ${entry.displayName}",
+                        tint = if (isAdded) ZestoryLeafGreen else ZestoryForestGreen,
+                        modifier = Modifier.size(16.dp),
+                      )
+                      Spacer(Modifier.width(6.dp))
+                      Text(
+                        text = if (isAdded) "${entry.displayName} • Added" else entry.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isAdded) Color.White else ZestoryCharcoal,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          Spacer(Modifier.height(16.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = { viewModel.dismissRelatedPopup() },
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("scanner_related_popup_keep_scanning_button"),
+            ) {
+              Text("Keep Scanning", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+              onClick = {
+                viewModel.dismissRelatedPopup()
+                if (state.selectedCount > 0) {
+                  onContinueToReview()
+                }
+              },
+              enabled = state.selectedCount > 0,
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = ZestoryForestGreen, contentColor = Color.White),
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("scanner_related_popup_done_button"),
+            ) {
+              Text("Continue (${state.selectedCount})", maxLines = 1)
+            }
+          }
+        }
+      }
+    }
+  }
+
   // Exit Confirmation Dialog: Keep Scanning / Exit Scanner
   if (showExitConfirmDialog) {
     AlertDialog(
@@ -1329,7 +1572,7 @@ private fun CameraXPreviewSurface(
                 val requestedTrigger = latestCaptureTrigger.get()
                 val manualRequested = requestedTrigger != handledTrigger
                 val now = System.currentTimeMillis()
-                val effectiveInterval = maxOf(4_200L, minSampleIntervalMs)
+                val effectiveInterval = minOf(1_200L, minSampleIntervalMs)
                 if (!manualRequested && (isPaused || now - lastSampleTimeMs < effectiveInterval)) {
                   return@setAnalyzer
                 }

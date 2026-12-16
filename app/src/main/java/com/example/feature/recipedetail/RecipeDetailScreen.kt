@@ -265,6 +265,7 @@ fun RecipeDetailScreen(
             val heroResolved = resolvedVisual
             AnimatedContent(
               targetState = interactiveHeroMode && heroResolved != null,
+              modifier = Modifier.fillMaxSize(),
               transitionSpec = {
                 if (motion.isReducedMotion) {
                   androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None

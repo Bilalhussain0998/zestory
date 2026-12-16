@@ -154,7 +154,61 @@ fun DishPreview25DCard(
         }
       }
 
+      val reducedMotionActive =
+        com.example.core.designsystem.theme.LocalAccessibilityPreferences.current.reducedMotionEnabled ||
+          com.example.core.designsystem.theme.LocalPerformanceProfile.current.reduceComplexAnimations
+      var useInteractiveTilt by remember(resolvedVisual?.recipeId) { mutableStateOf(false) }
+
       if (resolvedVisual != null && selectedIdx == 0) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          val can25D = resolvedVisual.layeredAsset?.hasValidatedSegmentation == true && !reducedMotionActive
+          val can3D = !resolvedVisual.cachedLocalGlbPath.isNullOrBlank()
+          FilterChip(
+            selected = preferredTier == null && !useInteractiveTilt,
+            onClick = {
+              useInteractiveTilt = false
+              preferredTier = null
+            },
+            label = { Text("Auto (${resolvedVisual.selectedTier.label})") },
+            modifier = Modifier.testTag("visual_tier_auto_chip"),
+          )
+          FilterChip(
+            selected = useInteractiveTilt || (can25D && preferredTier == VisualizationTier.LAYERED_2_5D),
+            onClick = {
+              if (can25D) {
+                useInteractiveTilt = false
+                preferredTier = VisualizationTier.LAYERED_2_5D
+              } else {
+                useInteractiveTilt = true
+              }
+            },
+            label = { Text("2.5D Tilt") },
+            modifier = Modifier.testTag("visual_tier_25d_chip"),
+          )
+          FilterChip(
+            selected = !useInteractiveTilt && preferredTier == VisualizationTier.PHOTOGRAPHY_2D,
+            onClick = {
+              useInteractiveTilt = false
+              preferredTier = VisualizationTier.PHOTOGRAPHY_2D
+            },
+            label = { Text("2D Photo") },
+            modifier = Modifier.testTag("visual_tier_2d_chip"),
+          )
+          if (can3D) {
+            FilterChip(
+              selected = !useInteractiveTilt && preferredTier == VisualizationTier.INTERACTIVE_3D,
+              onClick = {
+                useInteractiveTilt = false
+                preferredTier = VisualizationTier.INTERACTIVE_3D
+              },
+              label = { Text("3D Model") },
+              modifier = Modifier.testTag("visual_tier_3d_chip"),
+            )
+          }
+        }
+      }
+
+      if (resolvedVisual != null && selectedIdx == 0 && !useInteractiveTilt) {
         ZestoryDishVisualShowcase(
           resolvedVisual = resolvedVisual,
           preferredTierOverride = preferredTier,
@@ -163,38 +217,6 @@ fun DishPreview25DCard(
             .fillMaxWidth()
             .height(210.dp),
         )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          val can25D = resolvedVisual.layeredAsset?.hasValidatedSegmentation == true
-          val can3D = !resolvedVisual.cachedLocalGlbPath.isNullOrBlank()
-          FilterChip(
-            selected = preferredTier == null,
-            onClick = { preferredTier = null },
-            label = { Text("Auto (${resolvedVisual.selectedTier.label})") },
-            modifier = Modifier.testTag("visual_tier_auto_chip"),
-          )
-          FilterChip(
-            selected = preferredTier == VisualizationTier.PHOTOGRAPHY_2D,
-            onClick = { preferredTier = VisualizationTier.PHOTOGRAPHY_2D },
-            label = { Text("2D Photo") },
-            modifier = Modifier.testTag("visual_tier_2d_chip"),
-          )
-          if (can25D) {
-            FilterChip(
-              selected = preferredTier == VisualizationTier.LAYERED_2_5D,
-              onClick = { preferredTier = VisualizationTier.LAYERED_2_5D },
-              label = { Text("2.5D Depth") },
-              modifier = Modifier.testTag("visual_tier_25d_chip"),
-            )
-          }
-          if (can3D) {
-            FilterChip(
-              selected = preferredTier == VisualizationTier.INTERACTIVE_3D,
-              onClick = { preferredTier = VisualizationTier.INTERACTIVE_3D },
-              label = { Text("3D Model") },
-              modifier = Modifier.testTag("visual_tier_3d_chip"),
-            )
-          }
-        }
       } else {
         // Interactive 2.5D drag-tilt showcase
         Box(

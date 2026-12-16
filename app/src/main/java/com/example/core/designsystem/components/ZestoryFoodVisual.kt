@@ -99,11 +99,21 @@ fun ZestoryFoodImage(
   }
 
   val safeFallbackRes = imageRes.takeIf { it != 0 } ?: com.example.R.drawable.img_dish_harvest_bowl
-  val modelData: Any = remoteImageUrl?.takeIf { it.isNotBlank() } ?: safeFallbackRes
+  val cleanRemoteUrl = remoteImageUrl?.takeIf { it.isNotBlank() }
 
-  val request = remember(modelData, maxDim, reducedMotion, safeFallbackRes) {
+  if (cleanRemoteUrl == null) {
+    Image(
+      painter = painterResource(id = safeFallbackRes),
+      contentDescription = title,
+      contentScale = contentScale,
+      modifier = modifier.testTag("zestory_food_image"),
+    )
+    return
+  }
+
+  val request = remember(cleanRemoteUrl, maxDim, reducedMotion, safeFallbackRes) {
     ImageRequest.Builder(context)
-      .data(modelData)
+      .data(cleanRemoteUrl)
       .size(maxDim)
       .scale(Scale.FILL)
       .crossfade(!reducedMotion)
@@ -119,21 +129,12 @@ fun ZestoryFoodImage(
     contentScale = contentScale,
     modifier = modifier.testTag("zestory_food_image"),
     loading = {
-      Box(
+      Image(
+        painter = painterResource(id = safeFallbackRes),
+        contentDescription = title,
+        contentScale = contentScale,
         modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-      ) {
-        ZestoryShimmerBox(
-          shape = RoundedCornerShape(0.dp),
-          modifier = Modifier.fillMaxSize(),
-        )
-        Icon(
-          imageVector = Icons.Outlined.RestaurantMenu,
-          contentDescription = null,
-          tint = ZestoryForestGreen.copy(alpha = 0.45f),
-          modifier = Modifier.size(28.dp),
-        )
-      }
+      )
     },
     error = {
       Image(
@@ -387,6 +388,7 @@ fun ZestoryDishVisualShowcase(
   ) {
     AnimatedContent(
       targetState = effectiveTier,
+      modifier = Modifier.fillMaxSize(),
       transitionSpec = {
         if (motion.isReducedMotion) {
           androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
@@ -396,71 +398,73 @@ fun ZestoryDishVisualShowcase(
       },
       label = "dishVisualTierTransition",
     ) { renderedTier ->
-      when (renderedTier) {
-      VisualizationTier.INTERACTIVE_3D -> {
-        ZestoryInteractive3DModelViewer(
-          dishTitle = resolvedVisual.recipeTitle,
-          glbFile = resolvedVisual.cachedLocalGlbPath?.let(::File),
-          assetMetadata = resolvedVisual.threeDAsset,
-          fallbackDrawableRes = resolvedVisual.imageAsset.fallbackDrawableRes,
-          fallbackImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
-          reducedMotion = reducedMotion,
-          onFallbackTriggered = { fallbackToNon3D = true },
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
+      Box(modifier = Modifier.fillMaxSize()) {
+        when (renderedTier) {
+          VisualizationTier.INTERACTIVE_3D -> {
+            ZestoryInteractive3DModelViewer(
+              dishTitle = resolvedVisual.recipeTitle,
+              glbFile = resolvedVisual.cachedLocalGlbPath?.let(::File),
+              assetMetadata = resolvedVisual.threeDAsset,
+              fallbackDrawableRes = resolvedVisual.imageAsset.fallbackDrawableRes,
+              fallbackImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
+              reducedMotion = reducedMotion,
+              onFallbackTriggered = { fallbackToNon3D = true },
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
 
-      VisualizationTier.LAYERED_2_5D -> {
-        ZestoryLayered25DShowcase(
-          title = resolvedVisual.recipeTitle,
-          layeredAsset = resolvedVisual.layeredAsset,
-          fallbackImageRes = resolvedVisual.imageAsset.fallbackDrawableRes,
-          remoteImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
-          enableMotionSensor = preferMotionSensor && resolvedVisual.capabilitySummary.supportsMotionParallax,
-          reducedMotion = reducedMotion,
-          showDepthBadge = showModeBadge,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
+          VisualizationTier.LAYERED_2_5D -> {
+            ZestoryLayered25DShowcase(
+              title = resolvedVisual.recipeTitle,
+              layeredAsset = resolvedVisual.layeredAsset,
+              fallbackImageRes = resolvedVisual.imageAsset.fallbackDrawableRes,
+              remoteImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
+              enableMotionSensor = preferMotionSensor && resolvedVisual.capabilitySummary.supportsMotionParallax,
+              reducedMotion = reducedMotion,
+              showDepthBadge = showModeBadge,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
 
-      VisualizationTier.PHOTOGRAPHY_2D -> {
-        ZestoryFoodImage(
-          title = resolvedVisual.recipeTitle,
-          imageRes = resolvedVisual.imageAsset.fallbackDrawableRes,
-          remoteImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
-          qualityTier = resolvedVisual.capabilitySummary.resolvedQualityTier,
-          reducedMotion = reducedMotion,
-          modifier = Modifier.fillMaxSize(),
-        )
-        if (showModeBadge) {
-          Surface(
-            shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-            modifier = Modifier
-              .align(Alignment.BottomStart)
-              .padding(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.PhotoCamera,
-                contentDescription = null,
-                tint = ZestoryForestGreen,
-                modifier = Modifier.size(13.dp),
-              )
-              Spacer(Modifier.width(4.dp))
-              Text(
-                text = if (resolvedVisual.imageAsset.isVerifiedRealPhoto) "Dish Photography" else "Representative Dish Photo",
-                style = MaterialTheme.typography.labelSmall,
-                color = ZestoryForestGreenDeep,
-              )
+          VisualizationTier.PHOTOGRAPHY_2D -> {
+            ZestoryFoodImage(
+              title = resolvedVisual.recipeTitle,
+              imageRes = resolvedVisual.imageAsset.fallbackDrawableRes,
+              remoteImageUrl = resolvedVisual.imageAsset.remoteImageUrl,
+              qualityTier = resolvedVisual.capabilitySummary.resolvedQualityTier,
+              reducedMotion = reducedMotion,
+              modifier = Modifier.fillMaxSize(),
+            )
+            if (showModeBadge) {
+              Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                modifier = Modifier
+                  .align(Alignment.BottomStart)
+                  .padding(10.dp),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.PhotoCamera,
+                    contentDescription = null,
+                    tint = ZestoryForestGreen,
+                    modifier = Modifier.size(13.dp),
+                  )
+                  Spacer(Modifier.width(4.dp))
+                  Text(
+                    text = if (resolvedVisual.imageAsset.isVerifiedRealPhoto) "Dish Photography" else "Representative Dish Photo",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ZestoryForestGreenDeep,
+                  )
+                }
+              }
             }
           }
         }
       }
-    }
     }
   }
 }

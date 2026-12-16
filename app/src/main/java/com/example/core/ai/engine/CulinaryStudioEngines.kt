@@ -546,9 +546,13 @@ object IngredientNutritionReferenceEngine {
 object VisualAssetManager {
 
   private val archetypeDrawables: List<Pair<List<String>, Int>> = listOf(
-    listOf("salmon", "fish", "trout", "cod", "seafood") to R.drawable.img_dish_herb_salmon,
-    listOf("berry", "berries", "galette", "dessert", "tart", "cake", "pie", "sweet") to R.drawable.img_dish_berry_galette,
-    listOf("bowl", "chickpea", "quinoa", "salad", "harvest", "skillet", "pasta", "chicken") to R.drawable.img_dish_harvest_bowl,
+    listOf("salmon", "fish", "trout", "cod", "seafood", "shrimp", "prawn", "tuna") to R.drawable.img_dish_herb_salmon,
+    listOf("berry", "berries", "galette", "dessert", "tart", "cake", "pie", "sweet", "pancake", "waffle", "muffin") to R.drawable.img_dish_berry_galette,
+    listOf(
+      "bowl", "chickpea", "quinoa", "salad", "harvest", "skillet", "pasta", "chicken",
+      "egg", "omelet", "omelette", "bhurji", "rice", "biryani", "curry", "masala",
+      "noodle", "soup", "ramen", "stir", "tofu", "paneer", "dal", "taco", "toast",
+    ) to R.drawable.img_dish_harvest_bowl,
   )
 
   @DrawableRes
@@ -558,7 +562,7 @@ object VisualAssetManager {
     archetypeDrawables.forEach { (keywords, res) ->
       if (keywords.any { haystack.contains(it) }) return res
     }
-    return R.drawable.img_hero_kitchen
+    return R.drawable.img_dish_harvest_bowl
   }
 
   fun resolveThreeDCapability(context: Context?, recipe: Recipe): ThreeDPreviewCapability {

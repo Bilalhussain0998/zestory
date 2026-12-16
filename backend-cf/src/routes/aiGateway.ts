@@ -8,11 +8,11 @@ import {
 import type { RequestMeta, WorkerEnv } from '../types.ts';
 
 const DEFAULT_VISION_RACE_MODELS = [
-  'nvidia/nemotron-3.5-super-vl:free',
   'google/gemma-4-26b-a4b-it:free',
-  'google/gemma-4-31b-it:free',
+  'google/gemma-3-27b-it:free',
+  'google/gemma-3-12b-it:free',
   'meta/muse-ember-1.1:free',
-  'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  'nvidia/nemotron-3.5-super-vl:free',
 ];
 
 const DEFAULT_RECIPE_RACE_MODELS = [
@@ -28,6 +28,13 @@ const DEAD_MODEL_TTL_MS = 10 * 60_000;
 const CATALOG_CACHE_TTL_MS = 15 * 60_000;
 const deadModelUntil = new Map<string, number>();
 let cachedLiveCatalog: { fetchedAt: number; vision: string[]; text: string[] } | null = null;
+
+interface OpenRouterRaceOptions {
+  maxTokens?: number;
+  primaryTimeoutMs?: number;
+  fallbackTimeoutMs?: number;
+  disableReasoning?: boolean;
+}
 
 function isModelMarkedDead(model: string, now = Date.now()): boolean {
   const until = deadModelUntil.get(model);
@@ -117,7 +124,7 @@ async function discoverLiveFreeOpenRouterModels(
 
   const modelsUrl = endpoint.replace(/\/chat\/completions\/?$/, '/models');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort('catalog-timeout'), 6_000);
+  const timer = setTimeout(() => controller.abort('catalog-timeout'), 3_500);
   try {
     const res = await fetchImpl(modelsUrl, {
       method: 'GET',
@@ -164,6 +171,8 @@ async function callSingleOpenRouter<T>(
   signal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
   timeoutMs = 18_000,
+  maxTokens = 4096,
+  disableReasoning = false,
 ): Promise<OpenRouterSuccess<T>> {
   const apiKey = (env.OPENROUTER_API_KEY ?? '').trim();
   const endpoint = (env.OPENROUTER_API_ENDPOINT ?? 'https://openrouter.ai/api/v1/chat/completions').trim();
@@ -176,6 +185,16 @@ async function callSingleOpenRouter<T>(
   }
   const timer = setTimeout(() => timeoutController.abort('timeout'), timeoutMs);
 
+  const requestBody: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: 0.2,
+    max_tokens: maxTokens,
+  };
+  if (disableReasoning) {
+    requestBody.reasoning = { effort: 'none', exclude: true };
+  }
+
   try {
     const res = await fetchImpl(endpoint, {
       method: 'POST',
@@ -187,12 +206,7 @@ async function callSingleOpenRouter<T>(
         'X-Title': 'Zestory AI Gateway',
         'X-Request-Id': requestId,
       },
-      body: JSON.stringify({
-        model,
-        messages,
-        temperature: 0.25,
-        max_tokens: 4096,
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!res.ok) {
@@ -242,6 +256,8 @@ async function runSingleRaceBatch<T>(
   validator: (parsed: Record<string, unknown>) => T,
   fetchImpl: typeof fetch,
   timeoutMs = 18_000,
+  maxTokens = 4096,
+  disableReasoning = false,
 ): Promise<OpenRouterSuccess<T>> {
   const controllers = candidateModels.map(() => new AbortController());
   const attempts = candidateModels.map((model, idx) =>
@@ -254,6 +270,8 @@ async function runSingleRaceBatch<T>(
       controllers[idx].signal,
       fetchImpl,
       timeoutMs,
+      maxTokens,
+      disableReasoning,
     ).then((winner) => {
       controllers.forEach((ctrl, j) => {
         if (j !== idx && !ctrl.signal.aborted) {
@@ -311,9 +329,25 @@ async function raceOpenRouterModels<T>(
   validator: (parsed: Record<string, unknown>) => T,
   fetchImpl: typeof fetch = fetch,
   capabilityKind: 'vision' | 'text' = 'text',
+  options: OpenRouterRaceOptions = {},
 ): Promise<OpenRouterSuccess<T>> {
+  const maxTokens = options.maxTokens ?? 4096;
+  const primaryTimeoutMs = options.primaryTimeoutMs ?? 18_000;
+  const fallbackTimeoutMs = options.fallbackTimeoutMs ?? 14_000;
+  const disableReasoning = options.disableReasoning ?? false;
+
   try {
-    return await runSingleRaceBatch(env, candidateModels, messages, requestId, validator, fetchImpl, 18_000);
+    return await runSingleRaceBatch(
+      env,
+      candidateModels,
+      messages,
+      requestId,
+      validator,
+      fetchImpl,
+      primaryTimeoutMs,
+      maxTokens,
+      disableReasoning,
+    );
   } catch (aggErr) {
     const errors = aggErr instanceof AggregateError ? aggErr.errors : [aggErr];
     const allRateLimited =
@@ -335,6 +369,9 @@ async function raceOpenRouterModels<T>(
         const systemRejected = errors.some(
           (e) => e instanceof Error && /developer instruction|system role|role.*system/i.test(e.message),
         );
+        const reasoningRejected = errors.some(
+          (e) => e instanceof Error && /reasoning/i.test(e.message),
+        );
         const fallbackMessages = systemRejected ? foldSystemIntoUserMessages(messages) : messages;
         try {
           return await runSingleRaceBatch(
@@ -344,7 +381,9 @@ async function raceOpenRouterModels<T>(
             `${requestId}:live`,
             validator,
             fetchImpl,
-            14_000,
+            fallbackTimeoutMs,
+            maxTokens,
+            disableReasoning && !reasoningRejected,
           );
         } catch (retryErr) {
           const retryErrors = retryErr instanceof AggregateError ? retryErr.errors : [retryErr];
@@ -529,6 +568,12 @@ export async function handleAiGatewayRoutes(
         (rawParsed) => normalizeAndValidateVisionJson(rawParsed),
         fetchImpl,
         'vision',
+        {
+          maxTokens: 700,
+          primaryTimeoutMs: 10_000,
+          fallbackTimeoutMs: 10_000,
+          disableReasoning: true,
+        },
       );
 
       await logAiUsage(env, {
